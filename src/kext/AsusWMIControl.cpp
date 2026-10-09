@@ -73,25 +73,30 @@ void AsusWMIControl::pickDsts()
 	obj->release();
 }
 
-bool AsusWMIControl::call(UInt32 methodId, UInt32 a0, UInt32 a1, UInt32 a2, UInt32 *ret)
+IOReturn AsusWMIControl::callArgs(UInt32 methodId, const UInt32 a[6], OSObject **result)
 {
 	BiosArgs args = {};
-	args.arg[0] = a0;
-	args.arg[1] = a1;
-	args.arg[2] = a2;
+	memcpy(args.arg, a, sizeof(args.arg));
 
 	OSObject *params[3] = {
 		OSNumber::withNumber(0ULL, 32),
 		OSNumber::withNumber((unsigned long long)methodId, 32),
 		OSData::withBytes(&args, sizeof(args)),
 	};
-	OSObject *result = nullptr;
 	IOReturn rc = kIOReturnNoMemory;
 	if (params[0] && params[1] && params[2])
-		rc = acpi->evaluateObject(method, &result, params, 3);
+		rc = acpi->evaluateObject(method, result, params, 3);
 	for (OSObject *p : params)
 		if (p)
 			p->release();
+	return rc;
+}
+
+bool AsusWMIControl::call(UInt32 methodId, UInt32 a0, UInt32 a1, UInt32 a2, UInt32 *ret)
+{
+	const UInt32 a[6] = { a0, a1, a2, 0, 0, 0 };
+	OSObject *result = nullptr;
+	IOReturn rc = callArgs(methodId, a, &result);
 
 	/* Like Linux asus_wmi_evaluate_method3: a result that is not an
 	 * integer reads as 0; only an ACPI failure or 0xFFFFFFFE is an error. */
@@ -108,6 +113,26 @@ bool AsusWMIControl::call(UInt32 methodId, UInt32 a0, UInt32 a1, UInt32 a2, UInt
 	if (ret)
 		*ret = v;
 	return rc == kIOReturnSuccess && v != ASUS_WMI_UNSUPPORTED_METHOD;
+}
+
+/* Linux asus_wmi_evaluate_method_buf: only a non-empty buffer counts */
+UInt32 AsusWMIControl::callBuf(UInt32 methodId, UInt32 a0, UInt32 a1, UInt8 *out, UInt32 size)
+{
+	const UInt32 a[6] = { a0, a1, 0, 0, 0, 0 };
+	OSObject *result = nullptr;
+	UInt32 len = 0;
+	if (callArgs(methodId, a, &result) == kIOReturnSuccess && result) {
+		if (OSData *d = OSDynamicCast(OSData, result)) {
+			len = d->getLength();
+			if (len > size)
+				len = 0;
+			else if (len)
+				memcpy(out, d->getBytesNoCopy(), len);
+		}
+	}
+	if (result)
+		result->release();
+	return len;
 }
 
 bool AsusWMIControl::present(UInt32 devId)
@@ -169,6 +194,12 @@ void AsusWMIControl::detect()
 		muxDev = ASUS_WMI_DEVID_GPU_MUX_VIVO;
 	if (muxDev)
 		features |= kAsusFeatGPUMux;
+	/* Curve IDs answer with the curve (16 bytes), not status bits */
+	UInt8 buf[32];
+	if (callBuf(dstsId, ASUS_WMI_DEVID_CPU_FAN_CURVE, 0, buf, sizeof(buf)) >= 16)
+		features |= kAsusFeatCPUFanCurve;
+	if (callBuf(dstsId, ASUS_WMI_DEVID_GPU_FAN_CURVE, 0, buf, sizeof(buf)) >= 16)
+		features |= kAsusFeatGPUFanCurve;
 	IOLockUnlock(lock);
 }
 
@@ -186,10 +217,13 @@ bool AsusWMIControl::start(IOService *provider)
 
 	lock = IOLockAlloc();
 	workLoop = IOWorkLoop::workLoop();
-	if (workLoop)
+	if (workLoop) {
 		wakeTimer = IOTimerEventSource::timerEventSource(this, wakeTimerFired);
-	if (!lock || !workLoop || !wakeTimer ||
-	    workLoop->addEventSource(wakeTimer) != kIOReturnSuccess) {
+		hotkeyTimer = IOTimerEventSource::timerEventSource(this, hotkeyTimerFired);
+	}
+	if (!lock || !workLoop || !wakeTimer || !hotkeyTimer ||
+	    workLoop->addEventSource(wakeTimer) != kIOReturnSuccess ||
+	    workLoop->addEventSource(hotkeyTimer) != kIOReturnSuccess) {
 		LOG("out of memory");
 		stop(provider);
 		return false;
@@ -212,12 +246,15 @@ void AsusWMIControl::stop(IOService *provider)
 		sleepWakeNotifier->remove();
 		sleepWakeNotifier = nullptr;
 	}
-	if (wakeTimer) {
-		wakeTimer->cancelTimeout();
+	IOTimerEventSource **timers[] = { &wakeTimer, &hotkeyTimer };
+	for (IOTimerEventSource **t : timers) {
+		if (!*t)
+			continue;
+		(*t)->cancelTimeout();
 		if (workLoop)
-			workLoop->removeEventSource(wakeTimer);
-		wakeTimer->release();
-		wakeTimer = nullptr;
+			workLoop->removeEventSource(*t);
+		(*t)->release();
+		*t = nullptr;
 	}
 	IOService::stop(provider);
 }
@@ -250,6 +287,73 @@ void AsusWMIControl::wakeTimerFired(OSObject *owner, IOTimerEventSource *)
 	((AsusWMIControl *)owner)->reapply();
 }
 
+/*
+ * ATKD notifications (Fn keys). We only look at the notification value and
+ * never call _WED: AsusSMC already does, and on ASUS firmware _WED takes the
+ * event off a queue, so a second call would steal its keys. Codes from Linux
+ * asus-wmi NOTIFY_*. The work is done on the work loop, not in notify context.
+ */
+IOReturn AsusWMIControl::message(UInt32 type, IOService *provider, void *argument)
+{
+	if (type != kIOACPIMessageDeviceNotification || !argument)
+		return IOService::message(type, provider, argument);
+
+	UInt32 code = *(UInt32 *)argument;
+	bool act = true;
+	/* No lock here: atomics only, so this ACPI thread never waits on a firmware call */
+	lastEvent = code;   /* an aligned 32-bit store */
+	OSIncrementAtomic((volatile SInt32 *)&eventCount);
+	switch (code) {
+	case 0xC4: OSIncrementAtomic(&pendingKbd); break;        /* NOTIFY_KBD_BRTUP */
+	case 0xC5: OSDecrementAtomic(&pendingKbd); break;        /* NOTIFY_KBD_BRTDWN */
+	case 0xC7: OSIncrementAtomic(&pendingKbdToggle); break;  /* NOTIFY_KBD_BRTTOGGLE */
+	case 0xAE:                                               /* NOTIFY_KBD_TTP (Fn+F5) */
+	case 0x99: OSIncrementAtomic(&pendingModeCycle); break;  /* NOTIFY_KBD_FBM */
+	default: act = false; break;
+	}
+	LOG("ATKD notify 0x%02x%s", code, act ? "" : " (not ours)");
+	if (act && hotkeyTimer)
+		hotkeyTimer->setTimeoutMS(1);
+	return kIOReturnSuccess;
+}
+
+void AsusWMIControl::hotkeyTimerFired(OSObject *owner, IOTimerEventSource *)
+{
+	((AsusWMIControl *)owner)->handleHotkeys();
+}
+
+void AsusWMIControl::handleHotkeys()
+{
+	/* Take the counts and zero them in one step each */
+	SInt32 kbd = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingKbd);
+	SInt32 toggle = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingKbdToggle);
+	SInt32 cycle = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingModeCycle);
+	IOLockLock(lock);
+
+	if ((kbd || toggle) && (features & kAsusFeatKbdBacklight)) {
+		SInt32 level = (SInt32)kbdLevelLocked();
+		if (toggle & 1)
+			level = level ? 0 : (SInt32)kbdLastOn;
+		level += kbd;
+		if (level < 0) level = 0;
+		if (level > 3) level = 3;
+		if (setKbdLocked((UInt32)level) == kIOReturnSuccess) {
+			kbdLevel = (UInt32)level;
+			if (level)
+				kbdLastOn = (UInt32)level;
+		}
+	}
+	if (cycle && (features & kAsusFeatThermal)) {
+		/* G-Helper's order: Balanced -> Turbo -> Silent -> Balanced */
+		static const UInt32 next[3] = { ASUS_POLICY_TURBO, ASUS_POLICY_SILENT, ASUS_POLICY_BALANCED };
+		UInt32 p = thermalPolicy == ASUS_UNKNOWN ? ASUS_POLICY_SILENT : thermalPolicy;
+		for (SInt32 i = 0; i < cycle; i++)
+			p = next[p];
+		setPolicyLocked(p);
+	}
+	IOLockUnlock(lock);
+}
+
 /* Only what a client set; a fresh load writes nothing. */
 void AsusWMIControl::reapply()
 {
@@ -259,7 +363,7 @@ void AsusWMIControl::reapply()
 	if (kbdLevel != ASUS_UNKNOWN)
 		setKbdLocked(kbdLevel);
 	if (thermalPolicy != ASUS_UNKNOWN)
-		setThermalLocked(thermalPolicy);
+		setPolicyLocked(thermalPolicy);
 	if (chargeLimit != ASUS_UNKNOWN)
 		setChargeLocked(chargeLimit);
 	IOLockUnlock(lock);
@@ -277,14 +381,7 @@ void AsusWMIControl::getInfo(AsusWMIInfo *info)
 	IOLockLock(lock);
 	info->features = features;
 
-	info->kbdLevel = ASUS_UNKNOWN;
-	if (features & kAsusFeatKbdBacklight) {
-		/* bits 0-2 level, bit 7 on; 0x8000 is "unknown" (Linux kbd_led_read) */
-		UInt32 v;
-		if (call(dstsId, ASUS_WMI_DEVID_KBD_BACKLIGHT, 0, 0, &v) &&
-		    (v & ASUS_WMI_DSTS_PRESENCE_BIT))
-			info->kbdLevel = ((v & 0xFFFF) == 0x8000) ? 0 : (v & 0x7);
-	}
+	info->kbdLevel = (features & kAsusFeatKbdBacklight) ? kbdLevelLocked() : ASUS_UNKNOWN;
 	info->thermalPolicy = thermalPolicy;
 	info->chargeLimit = chargeLimit;
 
@@ -302,6 +399,8 @@ void AsusWMIControl::getInfo(AsusWMIInfo *info)
 	info->rgbG = rgb[2];
 	info->rgbB = rgb[3];
 	info->rgbSpeed = rgb[4];
+	info->lastEvent = lastEvent;
+	info->eventCount = eventCount;
 	IOLockUnlock(lock);
 }
 
@@ -314,6 +413,15 @@ IOReturn AsusWMIControl::setKbdLocked(UInt32 level)
 	return kIOReturnSuccess;
 }
 
+/* bits 0-2 level, bit 7 on; 0x8000 is "unknown" (Linux kbd_led_read) */
+UInt32 AsusWMIControl::kbdLevelLocked()
+{
+	UInt32 v;
+	if (call(dstsId, ASUS_WMI_DEVID_KBD_BACKLIGHT, 0, 0, &v) && (v & ASUS_WMI_DSTS_PRESENCE_BIT))
+		return ((v & 0xFFFF) == 0x8000) ? 0 : (v & 0x7);
+	return kbdLevel == ASUS_UNKNOWN ? 0 : kbdLevel;
+}
+
 IOReturn AsusWMIControl::setKbdBrightness(UInt32 level)
 {
 	if (!(features & kAsusFeatKbdBacklight))
@@ -322,8 +430,11 @@ IOReturn AsusWMIControl::setKbdBrightness(UInt32 level)
 		return kIOReturnBadArgument;
 	IOLockLock(lock);
 	IOReturn rc = setKbdLocked(level);
-	if (rc == kIOReturnSuccess)
+	if (rc == kIOReturnSuccess) {
 		kbdLevel = level;
+		if (level)
+			kbdLastOn = level;
+	}
 	IOLockUnlock(lock);
 	return rc;
 }
@@ -401,11 +512,20 @@ IOReturn AsusWMIControl::setThermalPolicy(UInt32 policy)
 	if (policy > ASUS_POLICY_SILENT)
 		return kIOReturnBadArgument;
 	IOLockLock(lock);
-	IOReturn rc = setThermalLocked(policy);
-	if (rc == kIOReturnSuccess)
-		thermalPolicy = policy;
+	IOReturn rc = setPolicyLocked(policy);
 	IOLockUnlock(lock);
 	return rc;
+}
+
+/* The mode, then that mode's custom fan curves (setting the mode resets the fans to auto). */
+IOReturn AsusWMIControl::setPolicyLocked(UInt32 policy)
+{
+	IOReturn rc = setThermalLocked(policy);
+	if (rc != kIOReturnSuccess)
+		return rc;
+	thermalPolicy = policy;
+	applyCurvesLocked(policy);
+	return kIOReturnSuccess;
 }
 
 IOReturn AsusWMIControl::setChargeLocked(UInt32 percent)
@@ -467,5 +587,127 @@ IOReturn AsusWMIControl::setDGPUDisabled(UInt32 disable)
 	IOLockUnlock(lock);
 	if (rc == kIOReturnSuccess)
 		LOG("dGPU %s", disable ? "disabled (Eco)" : "enabled");
+	return rc;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fan curves (Linux asus-wmi fan_curve_*)                             */
+/* ------------------------------------------------------------------ */
+
+bool AsusWMIControl::curveDev(UInt32 fan, UInt32 *dev)
+{
+	if (fan == kAsusFanCPU && (features & kAsusFeatCPUFanCurve)) {
+		*dev = ASUS_WMI_DEVID_CPU_FAN_CURVE;
+		return true;
+	}
+	if (fan == kAsusFanGPU && (features & kAsusFeatGPUFanCurve)) {
+		*dev = ASUS_WMI_DEVID_GPU_FAN_CURVE;
+		return true;
+	}
+	return false;
+}
+
+/* DEVS(curve, temps 0-3, temps 4-7, percents 0-3, percents 4-7), one byte each */
+IOReturn AsusWMIControl::writeCurveLocked(UInt32 fan, const Curve &c)
+{
+	UInt32 dev;
+	if (!curveDev(fan, &dev))
+		return kIOReturnUnsupported;
+	UInt32 a[6] = { dev, 0, 0, 0, 0, 0 };
+	for (int i = 0; i < ASUS_FAN_CURVE_POINTS / 2; i++) {
+		a[1] |= (UInt32)c.temps[i] << (i * 8);
+		a[2] |= (UInt32)c.temps[i + 4] << (i * 8);
+		a[3] |= (UInt32)c.percents[i] << (i * 8);
+		a[4] |= (UInt32)c.percents[i + 4] << (i * 8);
+	}
+	OSObject *result = nullptr;
+	IOReturn rc = callArgs(ASUS_WMI_METHODID_DEVS, a, &result);
+	UInt32 v = 0;
+	if (OSNumber *n = OSDynamicCast(OSNumber, result))
+		v = n->unsigned32BitValue();
+	if (result)
+		result->release();
+	if (rc != kIOReturnSuccess || v == ASUS_WMI_UNSUPPORTED_METHOD)
+		return kIOReturnIOError;
+	return kIOReturnSuccess;
+}
+
+void AsusWMIControl::applyCurvesLocked(UInt32 policy)
+{
+	if (policy > ASUS_POLICY_SILENT)
+		return;
+	for (UInt32 fan = 0; fan < 2; fan++) {
+		const Curve &c = curves[fan][policy];
+		if (c.stored && c.enabled && writeCurveLocked(fan, c) != kIOReturnSuccess)
+			LOG("could not apply the %s fan curve", fan ? "GPU" : "CPU");
+	}
+}
+
+IOReturn AsusWMIControl::getFanCurve(AsusFanCurve *out)
+{
+	UInt32 fan = out->fan, policy = out->policy, dev;
+	if (policy > ASUS_POLICY_SILENT)
+		return kIOReturnBadArgument;
+	IOLockLock(lock);
+	IOReturn rc = kIOReturnSuccess;
+	if (!curveDev(fan, &dev)) {
+		rc = kIOReturnUnsupported;
+	} else if (curves[fan][policy].stored) {
+		const Curve &c = curves[fan][policy];
+		memcpy(out->temps, c.temps, sizeof(out->temps));
+		memcpy(out->percents, c.percents, sizeof(out->percents));
+		out->enabled = c.enabled;
+		out->isDefault = 0;
+	} else {
+		/* The firmware's curve for that mode; the CURVE IDs have Turbo and Silent swapped */
+		UInt32 mode = policy == ASUS_POLICY_TURBO ? 2 : policy == ASUS_POLICY_SILENT ? 1 : 0;
+		UInt8 buf[32];
+		if (callBuf(dstsId, dev, mode, buf, sizeof(buf)) >= 16) {
+			memcpy(out->temps, buf, ASUS_FAN_CURVE_POINTS);
+			memcpy(out->percents, buf + ASUS_FAN_CURVE_POINTS, ASUS_FAN_CURVE_POINTS);
+			out->enabled = 0;
+			out->isDefault = 1;
+		} else {
+			rc = kIOReturnIOError;
+		}
+	}
+	IOLockUnlock(lock);
+	return rc;
+}
+
+/*
+ * Stores the curve for its mode. In the current mode it takes effect at once:
+ * enabled writes it, disabled sets the mode again, which puts the fans back on
+ * the firmware's curve (Linux fan_curve_enable_store does the same).
+ */
+IOReturn AsusWMIControl::setFanCurve(const AsusFanCurve *in)
+{
+	UInt32 dev;
+	if (in->policy > ASUS_POLICY_SILENT)
+		return kIOReturnBadArgument;
+	/* Temperatures rising, 20-110 °C; fan speeds 0-100 % and never falling */
+	for (int i = 0; i < ASUS_FAN_CURVE_POINTS; i++) {
+		if (in->temps[i] < 20 || in->temps[i] > 110 || in->percents[i] > 100)
+			return kIOReturnBadArgument;
+		if (i && (in->temps[i] <= in->temps[i - 1] || in->percents[i] < in->percents[i - 1]))
+			return kIOReturnBadArgument;
+	}
+	IOLockLock(lock);
+	IOReturn rc = kIOReturnSuccess;
+	if (!curveDev(in->fan, &dev)) {
+		rc = kIOReturnUnsupported;
+	} else {
+		Curve &c = curves[in->fan][in->policy];
+		c.stored = true;
+		c.enabled = in->enabled != 0;
+		memcpy(c.temps, in->temps, sizeof(c.temps));
+		memcpy(c.percents, in->percents, sizeof(c.percents));
+		if (thermalPolicy == in->policy)
+			rc = c.enabled ? writeCurveLocked(in->fan, c) : setPolicyLocked(in->policy);
+	}
+	IOLockUnlock(lock);
+	if (rc == kIOReturnSuccess)
+		LOG("%s fan curve for mode %u %s", in->fan ? "GPU" : "CPU", in->policy,
+		    in->enabled ? "set" : "off");
 	return rc;
 }

@@ -12,6 +12,9 @@
  *   mhelper charge <20-100>
  *   mhelper overdrive <0|1>
  *   mhelper eco <0|1>                 1 = dGPU off
+ *   mhelper curve <cpu|gpu> [silent|balanced|turbo]            show a fan curve
+ *   mhelper curve <cpu|gpu> <mode> set <t:p>,<t:p>,... (8 points, °C:%)
+ *   mhelper curve <cpu|gpu> <mode> off                         back to the firmware's curve
  */
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>
@@ -88,9 +91,87 @@ static int status(void)
 	if (f & kAsusFeatChargeLimit) val("charge limit", info.chargeLimit, "%");
 	if (f & kAsusFeatPanelOD) val("panel overdrive", info.panelOD, "");
 	if (f & kAsusFeatDGPU) val("dGPU disabled", info.dgpuDisabled, "");
+	if (info.lastEvent != ASUS_UNKNOWN)
+		printf("  %-18s 0x%02x (%u since load)\n", "last hotkey", info.lastEvent, info.eventCount);
 	if (f & kAsusFeatGPUMux)
 		printf("  %-18s %s\n", "GPU MUX", info.gpuMux == 1 ? "hybrid" :
 		                                  info.gpuMux == 0 ? "dGPU only" : "-");
+	return 0;
+}
+
+static int policy_arg(const char *s, uint32_t *p)
+{
+	if (!strcmp(s, "balanced")) { *p = ASUS_POLICY_BALANCED; return 0; }
+	if (!strcmp(s, "turbo"))    { *p = ASUS_POLICY_TURBO; return 0; }
+	if (!strcmp(s, "silent"))   { *p = ASUS_POLICY_SILENT; return 0; }
+	return -1;
+}
+
+static void print_curve(const struct AsusFanCurve *c)
+{
+	static const char *names[] = { "balanced", "turbo", "silent" };
+	printf("%s fan, %s: %s\n", c->fan ? "GPU" : "CPU", names[c->policy],
+	       c->isDefault ? "firmware default" : c->enabled ? "custom (on)" : "custom (off)");
+	printf("  temp  ");
+	for (int i = 0; i < ASUS_FAN_CURVE_POINTS; i++) printf(" %4u°", c->temps[i]);
+	printf("\n  fan   ");
+	for (int i = 0; i < ASUS_FAN_CURVE_POINTS; i++) printf(" %4u%%", c->percents[i]);
+	printf("\n");
+}
+
+static int curve_cmd(int argc, char **argv)
+{
+	struct AsusFanCurve c = { 0 };
+	if (argc < 3 || (strcmp(argv[2], "cpu") && strcmp(argv[2], "gpu")))
+		return -1;
+	c.fan = !strcmp(argv[2], "gpu") ? kAsusFanGPU : kAsusFanCPU;
+	c.policy = ASUS_POLICY_BALANCED;
+	if (argc >= 4 && policy_arg(argv[3], &c.policy))
+		return -1;
+
+	size_t size = sizeof(c);
+	kern_return_t kr = IOConnectCallStructMethod(conn, kAsusSelGetFanCurve, &c, sizeof(c), &c, &size);
+	if (kr != KERN_SUCCESS) {
+		fprintf(stderr, kr == kIOReturnUnsupported ? "no such fan curve on this laptop\n"
+		                                           : "reading the curve failed: 0x%x\n", kr);
+		return 1;
+	}
+	if (argc < 5) {
+		print_curve(&c);
+		return 0;
+	}
+	if (!strcmp(argv[4], "off")) {
+		c.enabled = 0;
+	} else if (!strcmp(argv[4], "set") && argc >= 6) {
+		const char *p = argv[5];
+		for (int i = 0; i < ASUS_FAN_CURVE_POINTS; i++) {
+			unsigned t, pct;
+			int n = 0;
+			if (sscanf(p, "%u:%u%n", &t, &pct, &n) != 2) {
+				fprintf(stderr, "need 8 points like 40:10,50:20,...\n");
+				return 2;
+			}
+			c.temps[i] = (uint8_t)t;
+			c.percents[i] = (uint8_t)pct;
+			p += n;
+			if (*p == ',') p++;
+		}
+		c.enabled = 1;
+	} else {
+		return -1;
+	}
+	kr = IOConnectCallStructMethod(conn, kAsusSelSetFanCurve, &c, sizeof(c), NULL, NULL);
+	if (kr == kIOReturnBadArgument) {
+		fprintf(stderr, "temperatures must rise (20-110), fan %% 0-100 and never fall\n");
+		return 1;
+	}
+	if (kr != KERN_SUCCESS) {
+		fprintf(stderr, "setting the curve failed: 0x%x\n", kr);
+		return 1;
+	}
+	size = sizeof(c);
+	IOConnectCallStructMethod(conn, kAsusSelGetFanCurve, &c, sizeof(c), &c, &size);
+	print_curve(&c);
 	return 0;
 }
 
@@ -107,7 +188,8 @@ static int usage(void)
 	fprintf(stderr,
 	        "usage: mhelper [kbd 0-3 | color rrggbb [static|breathe|cycle|strobe] [0-2] [--save] |\n"
 	        "                lights boot awake sleep keyboard [--save] |\n"
-	        "                mode silent|balanced|turbo | charge 20-100 | overdrive 0|1 | eco 0|1]\n");
+	        "                mode silent|balanced|turbo | charge 20-100 | overdrive 0|1 | eco 0|1 |\n"
+	        "                curve cpu|gpu [mode] [set t:p,... | off]]\n");
 	return 2;
 }
 
@@ -165,6 +247,10 @@ int main(int argc, char **argv)
 	if (!strcmp(cmd, "overdrive") && argc >= 3) {
 		in[0] = strtoul(argv[2], NULL, 0);
 		return scalar(kAsusSelSetPanelOD, in, 1);
+	}
+	if (!strcmp(cmd, "curve")) {
+		int r = curve_cmd(argc, argv);
+		return r < 0 ? usage() : r;
 	}
 	if (!strcmp(cmd, "eco") && argc >= 3) {
 		in[0] = strtoul(argv[2], NULL, 0);

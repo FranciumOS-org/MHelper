@@ -20,6 +20,8 @@ enum {
 	kAsusSelSetChargeLimit,     /* in: percent 20-100 */
 	kAsusSelSetPanelOD,         /* in: 0/1 */
 	kAsusSelSetDGPUDisabled,    /* in: 0/1 (Eco) */
+	kAsusSelGetFanCurve,        /* in: fan, policy; out: struct AsusFanCurve */
+	kAsusSelSetFanCurve,        /* in: struct AsusFanCurve */
 	kAsusSelCount
 };
 
@@ -36,6 +38,25 @@ enum {
 	kAsusFeatPanelOD      = 1u << 8,
 	kAsusFeatDGPU         = 1u << 9,
 	kAsusFeatGPUMux       = 1u << 10,
+	kAsusFeatCPUFanCurve  = 1u << 11,
+	kAsusFeatGPUFanCurve  = 1u << 12,
+};
+
+enum { kAsusFanCPU = 0, kAsusFanGPU = 1 };
+#define ASUS_FAN_CURVE_POINTS 8
+
+/*
+ * A fan curve for one fan in one performance mode: fan speed (percent) at
+ * eight rising temperatures (°C). Linux asus-wmi fan_curve_*: custom curves
+ * are kept per mode by the kext and applied whenever that mode is set.
+ */
+struct AsusFanCurve {
+	uint32_t fan;               /* kAsusFanCPU / kAsusFanGPU */
+	uint32_t policy;            /* ASUS_POLICY_* the curve belongs to */
+	uint32_t enabled;           /* 1 = custom curve in use for that mode */
+	uint32_t isDefault;         /* out: 1 = firmware default (no custom curve stored) */
+	uint8_t  temps[ASUS_FAN_CURVE_POINTS];
+	uint8_t  percents[ASUS_FAN_CURVE_POINTS];
 };
 
 /* Policy values as the API sees them (TUF/ROG order); Vivo is mapped in the kext */
@@ -60,7 +81,9 @@ struct AsusWMIInfo {
 	uint32_t gpuFanRPM;
 	/* last RGB settings sent by us (rgbMode == ASUS_UNKNOWN: never set) */
 	uint32_t rgbMode, rgbR, rgbG, rgbB, rgbSpeed;
-	uint32_t reserved[8];
+	uint32_t lastEvent;         /* last ATKD notification (hotkeys), ASUS_UNKNOWN if none */
+	uint32_t eventCount;        /* notifications since load */
+	uint32_t reserved[6];
 };
 
 #endif /* ASUS_WMI_UC_H */

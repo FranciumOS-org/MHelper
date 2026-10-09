@@ -25,6 +25,7 @@ class AsusWMIControl : public IOService {
 	IOLock *lock = nullptr;
 	IOWorkLoop *workLoop = nullptr;
 	IOTimerEventSource *wakeTimer = nullptr;
+	IOTimerEventSource *hotkeyTimer = nullptr;
 	IONotifier *sleepWakeNotifier = nullptr;
 
 	char method[5] = {};
@@ -40,12 +41,33 @@ class AsusWMIControl : public IOService {
 	UInt32 chargeLimit = ASUS_UNKNOWN;
 	UInt32 rgb[5] = { ASUS_UNKNOWN, 0, 0, 0, 0 };  /* mode r g b speed(0-2) */
 
+	/* Custom fan curves, per fan and per performance mode (TUF order 0-2) */
+	struct Curve {
+		bool stored;
+		bool enabled;
+		UInt8 temps[ASUS_FAN_CURVE_POINTS];
+		UInt8 percents[ASUS_FAN_CURVE_POINTS];
+	};
+	Curve curves[2][3] = {};
+
+	/* Hotkeys: counted in message() (ACPI notify context), handled on the work loop */
+	volatile SInt32 pendingKbd = 0;          /* brightness steps */
+	volatile SInt32 pendingKbdToggle = 0;
+	volatile SInt32 pendingModeCycle = 0;
+	volatile UInt32 lastEvent = ASUS_UNKNOWN;
+	volatile UInt32 eventCount = 0;
+	UInt32 kbdLastOn = 3;           /* level to come back to after a toggle */
+
 	bool findMethod();
 	void pickDsts();
 	void detect();
 
 	/* The WMI call; caller holds lock. False: ACPI failure or 0xFFFFFFFE. */
 	bool call(UInt32 methodId, UInt32 a0, UInt32 a1, UInt32 a2, UInt32 *ret);
+	/* All six bios_args; the raw result (caller releases) */
+	IOReturn callArgs(UInt32 methodId, const UInt32 args[6], OSObject **result);
+	/* A call whose answer is a buffer (fan curves); returns its length, 0 on failure */
+	UInt32 callBuf(UInt32 methodId, UInt32 a0, UInt32 a1, UInt8 *out, UInt32 size);
 	bool present(UInt32 devId);
 	/* Linux asus_wmi_get_devstate_bits with STATUS_BIT: 0/1, or -1 */
 	int status(UInt32 devId);
@@ -55,6 +77,14 @@ class AsusWMIControl : public IOService {
 	IOReturn setThermalLocked(UInt32 policy);
 	IOReturn setChargeLocked(UInt32 percent);
 	IOReturn setKbdLocked(UInt32 level);
+	UInt32 kbdLevelLocked();
+	bool curveDev(UInt32 fan, UInt32 *dev);
+	IOReturn writeCurveLocked(UInt32 fan, const Curve &c);
+	void applyCurvesLocked(UInt32 policy);
+	IOReturn setPolicyLocked(UInt32 policy);
+
+	static void hotkeyTimerFired(OSObject *owner, IOTimerEventSource *sender);
+	void handleHotkeys();
 
 	static IOReturn sleepWakeHandler(void *target, void *refCon, UInt32 messageType,
 	                                 IOService *provider, void *arg, vm_size_t argSize);
@@ -65,6 +95,7 @@ public:
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
 	void free() override;
+	IOReturn message(UInt32 type, IOService *provider, void *argument) override;
 
 	/* Called by AsusWMIUserClient */
 	void getInfo(AsusWMIInfo *info);
@@ -75,6 +106,8 @@ public:
 	IOReturn setChargeLimit(UInt32 percent);
 	IOReturn setPanelOD(UInt32 on);
 	IOReturn setDGPUDisabled(UInt32 disable);
+	IOReturn getFanCurve(AsusFanCurve *c);
+	IOReturn setFanCurve(const AsusFanCurve *c);
 };
 
 class AsusWMIUserClient : public IOUserClient {
@@ -90,6 +123,8 @@ class AsusWMIUserClient : public IOUserClient {
 	static IOReturn sSetCharge(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sSetPanelOD(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sSetDGPU(OSObject *, void *, IOExternalMethodArguments *);
+	static IOReturn sGetFanCurve(OSObject *, void *, IOExternalMethodArguments *);
+	static IOReturn sSetFanCurve(OSObject *, void *, IOExternalMethodArguments *);
 	static const IOExternalMethodDispatch sMethods[kAsusSelCount];
 
 public:

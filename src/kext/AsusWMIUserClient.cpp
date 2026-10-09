@@ -18,6 +18,8 @@ const IOExternalMethodDispatch AsusWMIUserClient::sMethods[kAsusSelCount] = {
 	{ sSetCharge,     1, 0, 0, 0 },
 	{ sSetPanelOD,    1, 0, 0, 0 },
 	{ sSetDGPU,       1, 0, 0, 0 },
+	{ sGetFanCurve,   0, sizeof(AsusFanCurve), 0, sizeof(AsusFanCurve) },
+	{ sSetFanCurve,   0, sizeof(AsusFanCurve), 0, 0 },
 };
 
 bool AsusWMIUserClient::start(IOService *provider)
@@ -81,4 +83,16 @@ IOReturn AsusWMIUserClient::sSetPanelOD(OSObject *t, void *, IOExternalMethodArg
 IOReturn AsusWMIUserClient::sSetDGPU(OSObject *t, void *, IOExternalMethodArguments *args)
 {
 	return OWNER(t)->setDGPUDisabled(IN(0));
+}
+
+IOReturn AsusWMIUserClient::sGetFanCurve(OSObject *t, void *, IOExternalMethodArguments *args)
+{
+	AsusFanCurve *out = (AsusFanCurve *)args->structureOutput;
+	memcpy(out, args->structureInput, sizeof(*out));
+	return OWNER(t)->getFanCurve(out);
+}
+
+IOReturn AsusWMIUserClient::sSetFanCurve(OSObject *t, void *, IOExternalMethodArguments *args)
+{
+	return OWNER(t)->setFanCurve((const AsusFanCurve *)args->structureInput);
 }
