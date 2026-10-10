@@ -57,6 +57,7 @@ probe: $(PROBE_OBJS) $(PROBE_SRC)/Info.plist
 
 KEXT_SRC    := $(PROJ_ROOT)/src/kext
 KEXT_OBJS   := $(BUILD_DIR)/kext/AsusWMIControl.o $(BUILD_DIR)/kext/AsusWMIUserClient.o \
+               $(BUILD_DIR)/kext/MHelperHIDKeyboard.o \
                $(BUILD_DIR)/kext/kmod_info.o
 KEXT_BUNDLE := $(BUILD_DIR)/out/MHelper.kext
 
@@ -112,7 +113,7 @@ release: all probe rogmouse
 	@cp "docs/How to install.txt" $(REL_DIR)/
 	@cp -R $(PROBE_BUNDLE) $(REL_DIR)/Extras/
 	@cp $(BUILD_DIR)/out/mhelper $(BUILD_DIR)/out/rogmouse tools/load.sh tools/unload.sh README.md LICENSE $(REL_DIR)/Extras/
-	@cp efi/install.sh efi/uninstall.sh efi/configure.py efi/find_efi.sh $(REL_DIR)/Extras/
+	@cp efi/install.sh efi/uninstall.sh efi/asussmc.sh efi/configure.py efi/find_efi.sh $(REL_DIR)/Extras/
 	@cd $(BUILD_DIR)/release && ditto -c -k --keepParent $(RELEASE) $(RELEASE).zip
 	@echo "built $(BUILD_DIR)/release/$(RELEASE).zip"
 	@tools/make_dmg.sh $(REL_DIR) $(BUILD_DIR)/release/$(RELEASE).dmg "$(RELEASE)"

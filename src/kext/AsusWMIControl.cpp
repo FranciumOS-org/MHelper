@@ -8,6 +8,8 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
+#include <libkern/c++/OSSet.h>
+#include <libkern/c++/OSSymbol.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
@@ -17,6 +19,18 @@
 #define LOG(fmt, ...) IOLog("AsusWMIControl: " fmt "\n", ##__VA_ARGS__)
 
 #define ASUS_WMI_DSTS_UNKNOWN_BIT 0x00000002
+
+/* VoodooI2C / VoodooPS2 touchpad switch (the messages AsusSMC sends them) */
+#define kDeliverNotifications   "RM,deliverNotifications"
+#define kKeyboardSetTouchStatus iokit_vendor_specific_msg(100)  /* data: bool* */
+#define kKeyboardGetTouchStatus iokit_vendor_specific_msg(101)  /* data: bool* */
+
+/* Consumer usages (HID page 0x0C) */
+enum {
+	kCsmrBrightnessUp = 0x6F, kCsmrBrightnessDown = 0x70,
+	kCsmrNext = 0xB5, kCsmrPrevious = 0xB6, kCsmrPlayPause = 0xCD,
+	kCsmrMute = 0xE2, kCsmrVolumeUp = 0xE9, kCsmrVolumeDown = 0xEA,
+};
 
 struct BiosArgs { UInt32 arg[6]; } __attribute__((packed));
 
@@ -236,6 +250,23 @@ bool AsusWMIControl::start(IOService *provider)
 	    dstsId == ASUS_WMI_METHODID_DCTS ? "DCTS" : "DSTS", features);
 
 	setProperty("Features", features, 32);
+
+	touchServices = OSSet::withCapacity(2);
+	if (const OSSymbol *key = OSSymbol::withCString(kDeliverNotifications)) {
+		if (OSDictionary *match = propertyMatching(key, kOSBooleanTrue)) {
+			touchPublish = addMatchingNotification(gIOFirstPublishNotification, match, touchNotify, this);
+			touchTerminate = addMatchingNotification(gIOTerminatedNotification, match, touchNotify, this);
+			match->release();
+		}
+		key->release();
+	}
+	hidKeyboard = OSTypeAlloc(MHelperHIDKeyboard);
+	if (hidKeyboard && (!hidKeyboard->init(nullptr) || !hidKeyboard->attach(this) ||
+	                    !hidKeyboard->start(this))) {
+		hidKeyboard->detach(this);
+		OSSafeReleaseNULL(hidKeyboard);
+		LOG("no virtual keyboard: media Fn keys won't work");
+	}
 	sleepWakeNotifier = registerPrioritySleepWakeInterest(sleepWakeHandler, this);
 	registerService();
 	return true;
@@ -246,6 +277,12 @@ void AsusWMIControl::stop(IOService *provider)
 	if (sleepWakeNotifier) {
 		sleepWakeNotifier->remove();
 		sleepWakeNotifier = nullptr;
+	}
+	if (touchPublish) { touchPublish->remove(); touchPublish = nullptr; }
+	if (touchTerminate) { touchTerminate->remove(); touchTerminate = nullptr; }
+	if (hidKeyboard) {
+		hidKeyboard->terminate(kIOServiceSynchronous);
+		OSSafeReleaseNULL(hidKeyboard);
 	}
 	IOTimerEventSource **timers[] = { &wakeTimer, &hotkeyTimer };
 	for (IOTimerEventSource **t : timers) {
@@ -266,6 +303,7 @@ void AsusWMIControl::free()
 		workLoop->release();
 		workLoop = nullptr;
 	}
+	OSSafeReleaseNULL(touchServices);
 	if (lock) {
 		IOLockFree(lock);
 		lock = nullptr;
@@ -302,22 +340,123 @@ IOReturn AsusWMIControl::message(UInt32 type, IOService *provider, void *argumen
 	}
 
 	UInt32 code = *(UInt32 *)argument;
-	bool act = true;
+	if (code == 0xFF) {
+		/* The key is in the firmware's queue. AsusSMC, when loaded, has already taken it. */
+		if (asusSMCAttached()) {
+			if (!warnedAsusSMC) {
+				warnedAsusSMC = true;
+				LOG("AsusSMC reads the Fn keys (_WED): remove AsusSMC.kext for MHelper's Fn keys");
+			}
+			return kIOReturnSuccess;
+		}
+		code = readEvent();
+	}
 	/* No lock here: atomics only, so this ACPI thread never waits on a firmware call */
 	lastEvent = code;   /* an aligned 32-bit store */
 	OSIncrementAtomic((volatile SInt32 *)&eventCount);
-	switch (code) {
-	case 0xC4: OSIncrementAtomic(&pendingKbd); break;        /* NOTIFY_KBD_BRTUP */
-	case 0xC5: OSDecrementAtomic(&pendingKbd); break;        /* NOTIFY_KBD_BRTDWN */
-	case 0xC7: OSIncrementAtomic(&pendingKbdToggle); break;  /* NOTIFY_KBD_BRTTOGGLE */
-	case 0xAE:                                               /* NOTIFY_KBD_TTP (Fn+F5) */
-	case 0x99: OSIncrementAtomic(&pendingModeCycle); break;  /* NOTIFY_KBD_FBM */
-	default: act = false; break;
-	}
-	LOG("ATKD notify 0x%02x%s", code, act ? "" : " (not ours)");
-	if (act && hotkeyTimer)
-		hotkeyTimer->setTimeoutMS(1);
+	bool ours = handleKey(code);
+	LOG("Fn key 0x%02x%s", code, ours ? "" : " (not handled)");
 	return kIOReturnSuccess;
+}
+
+bool AsusWMIControl::asusSMCAttached()
+{
+	bool found = false;
+	if (OSIterator *it = acpi->getClientIterator()) {
+		while (OSObject *o = it->getNextObject())
+			if (!strcmp(o->getMetaClass()->getClassName(), "AsusSMC"))
+				found = true;
+		it->release();
+	}
+	return found;
+}
+
+/* _WED(0xFF): the next event from the firmware's queue (as Linux's WMI bus does) */
+UInt32 AsusWMIControl::readEvent()
+{
+	OSObject *arg = OSNumber::withNumber(0xFFULL, 32);
+	OSObject *result = nullptr;
+	UInt32 code = 0xFF;
+	if (arg && acpi->evaluateObject("_WED", &result, &arg, 1) == kIOReturnSuccess)
+		if (OSNumber *n = OSDynamicCast(OSNumber, result))
+			code = n->unsigned32BitValue();
+	OSSafeReleaseNULL(result);
+	OSSafeReleaseNULL(arg);
+	return code;
+}
+
+/*
+ * Codes from Linux asus-wmi / asus-nb-wmi and AsusSMC. Our own features are
+ * counted and run on the work loop; media keys go out at once.
+ */
+bool AsusWMIControl::handleKey(UInt32 code)
+{
+	bool timer = false;
+	UInt16 media = 0;
+	switch (code) {
+	case 0xC4: OSIncrementAtomic(&pendingKbd); timer = true; break;       /* kbd backlight up */
+	case 0xC5: OSDecrementAtomic(&pendingKbd); timer = true; break;       /* kbd backlight down */
+	case 0xC7: OSIncrementAtomic(&pendingKbdToggle); timer = true; break; /* kbd backlight toggle */
+	case 0xAE:                                                            /* Fn+F5 mode */
+	case 0x99: OSIncrementAtomic(&pendingModeCycle); timer = true; break; /* fan boost key */
+	case 0xB3: OSIncrementAtomic(&pendingAura); timer = true; break;      /* Fn+F4 Aura */
+	case 0x5E: OSIncrementAtomic(&pendingSleep); timer = true; break;     /* sleep */
+	case 0x6B: toggleTouchpad(); return true;                             /* touchpad on/off */
+	case 0x30: media = kCsmrVolumeUp; break;
+	case 0x31: media = kCsmrVolumeDown; break;
+	case 0x32: media = kCsmrMute; break;
+	case 0x40: case 0x8A: media = kCsmrPrevious; break;
+	case 0x41: case 0x82: media = kCsmrNext; break;
+	case 0x45: case 0x5C: media = kCsmrPlayPause; break;
+	case 0x57: case 0x58: case 0xC6: return true;                         /* AC / ALS notices */
+	default:
+		if (code >= 0x11 && code <= 0x1F)
+			media = kCsmrBrightnessUp;
+		else if (code >= 0x20 && code <= 0x2E)
+			media = kCsmrBrightnessDown;
+		else
+			return false;
+	}
+	if (media && hidKeyboard)
+		hidKeyboard->pressConsumer(media);
+	if (timer && hotkeyTimer)
+		hotkeyTimer->setTimeoutMS(1);
+	return true;
+}
+
+void AsusWMIControl::toggleTouchpad()
+{
+	IOLockLock(lock);
+	OSSet *services = touchServices ? OSSet::withSet(touchServices) : nullptr;
+	IOLockUnlock(lock);
+	if (!services)
+		return;
+	bool enabled = true;
+	if (OSCollectionIterator *it = OSCollectionIterator::withCollection(services)) {
+		while (IOService *s = OSDynamicCast(IOService, it->getNextObject()))
+			s->message(kKeyboardGetTouchStatus, this, &enabled);
+		it->reset();
+		enabled = !enabled;
+		while (IOService *s = OSDynamicCast(IOService, it->getNextObject()))
+			s->message(kKeyboardSetTouchStatus, this, &enabled);
+		it->release();
+	}
+	services->release();
+	LOG("touchpad %s", enabled ? "on" : "off");
+}
+
+bool AsusWMIControl::touchNotify(void *target, void *, IOService *service, IONotifier *notifier)
+{
+	AsusWMIControl *self = (AsusWMIControl *)target;
+	IOLockLock(self->lock);
+	if (self->touchServices) {
+		if (notifier == self->touchTerminate)
+			self->touchServices->removeObject(service);
+		else
+			self->touchServices->setObject(service);
+	}
+	IOLockUnlock(self->lock);
+	return true;
 }
 
 void AsusWMIControl::hotkeyTimerFired(OSObject *owner, IOTimerEventSource *)
@@ -331,6 +470,8 @@ void AsusWMIControl::handleHotkeys()
 	SInt32 kbd = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingKbd);
 	SInt32 toggle = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingKbdToggle);
 	SInt32 cycle = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingModeCycle);
+	SInt32 aura = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingAura);
+	SInt32 sleep = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingSleep);
 	IOLockLock(lock);
 
 	if ((kbd || toggle) && (features & kAsusFeatKbdBacklight)) {
@@ -354,7 +495,24 @@ void AsusWMIControl::handleHotkeys()
 			p = next[p];
 		setPolicyLocked(p);
 	}
+	if (aura && (features & kAsusFeatRGB)) {
+		/* Static -> Breathing -> Colour cycle -> Strobe, keeping the colour */
+		static const UInt32 modes[4] = { 0, 1, 2, 10 };
+		UInt32 i = 0;
+		if (rgb[0] != ASUS_UNKNOWN)
+			for (UInt32 k = 0; k < 4; k++)
+				if (modes[k] == rgb[0])
+					i = k;
+		i = (i + (UInt32)aura) % 4;
+		UInt32 r = rgb[0] == ASUS_UNKNOWN ? 255 : rgb[1], g = rgb[0] == ASUS_UNKNOWN ? 255 : rgb[2];
+		UInt32 b = rgb[0] == ASUS_UNKNOWN ? 255 : rgb[3], speed = rgb[0] == ASUS_UNKNOWN ? 1 : rgb[4];
+		if (setRGBLocked(modes[i], r, g, b, speed, false) == kIOReturnSuccess) {
+			rgb[0] = modes[i]; rgb[1] = r; rgb[2] = g; rgb[3] = b; rgb[4] = speed;
+		}
+	}
 	IOLockUnlock(lock);
+	if (sleep)
+		getPMRootDomain()->receivePowerNotification(kIOPMSleepNow);
 }
 
 /*

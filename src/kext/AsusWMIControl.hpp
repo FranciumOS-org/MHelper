@@ -10,6 +10,7 @@
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 
 #include "asus_wmi_ids.h"
+#include "MHelperHIDKeyboard.hpp"
 #include "asus_wmi_uc.h"
 
 /*
@@ -57,6 +58,15 @@ class AsusWMIControl : public IOService {
 	volatile UInt32 lastEvent = ASUS_UNKNOWN;
 	volatile UInt32 eventCount = 0;
 	UInt32 kbdLastOn = 3;           /* level to come back to after a toggle */
+	volatile SInt32 pendingAura = 0;
+	volatile SInt32 pendingSleep = 0;
+	bool warnedAsusSMC = false;
+
+	/* Fn keys that become media keys, and the touchpad switch (AsusSMC's job before) */
+	MHelperHIDKeyboard *hidKeyboard = nullptr;
+	OSSet *touchServices = nullptr;      /* drivers with RM,deliverNotifications (VoodooI2C/PS2) */
+	IONotifier *touchPublish = nullptr;
+	IONotifier *touchTerminate = nullptr;
 
 	bool findMethod();
 	void pickDsts();
@@ -85,6 +95,11 @@ class AsusWMIControl : public IOService {
 
 	static void hotkeyTimerFired(OSObject *owner, IOTimerEventSource *sender);
 	void handleHotkeys();
+	bool asusSMCAttached();
+	UInt32 readEvent();
+	bool handleKey(UInt32 code);
+	void toggleTouchpad();
+	static bool touchNotify(void *target, void *ref, IOService *service, IONotifier *notifier);
 
 	static IOReturn sleepWakeHandler(void *target, void *refCon, UInt32 messageType,
 	                                 IOService *provider, void *arg, vm_size_t argSize);
