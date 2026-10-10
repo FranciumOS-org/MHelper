@@ -231,6 +231,7 @@ bool AsusWMIControl::start(IOService *provider)
 
 	pickDsts();
 	detect();
+	initHotkeys();
 	LOG("%s on %s, %s, features 0x%x", method, provider->getName(),
 	    dstsId == ASUS_WMI_METHODID_DCTS ? "DCTS" : "DSTS", features);
 
@@ -295,8 +296,10 @@ void AsusWMIControl::wakeTimerFired(OSObject *owner, IOTimerEventSource *)
  */
 IOReturn AsusWMIControl::message(UInt32 type, IOService *provider, void *argument)
 {
-	if (type != kIOACPIMessageDeviceNotification || !argument)
+	if (type != kIOACPIMessageDeviceNotification || !argument) {
+		LOG("message 0x%x from %s", type, provider ? provider->getName() : "?");
 		return IOService::message(type, provider, argument);
+	}
 
 	UInt32 code = *(UInt32 *)argument;
 	bool act = true;
@@ -354,9 +357,24 @@ void AsusWMIControl::handleHotkeys()
 	IOLockUnlock(lock);
 }
 
-/* Only what a client set; a fresh load writes nothing. */
+/*
+ * WMI INIT: on ASUS firmware it sets the flag (ATKP) the Fn-key handlers check
+ * before they notify ATKD. Linux asus_wmi_platform_init and AsusSMC call it at
+ * start; it changes no setting. Called again after wake.
+ */
+void AsusWMIControl::initHotkeys()
+{
+	UInt32 v = 0;
+	IOLockLock(lock);
+	bool ok = call(ASUS_WMI_METHODID_INIT, 0, 0, 0, &v);
+	IOLockUnlock(lock);
+	LOG("INIT %s (0x%x)", ok ? "done" : "not supported", v);
+}
+
+/* Only what a client set (and INIT, as at start); a fresh load writes no setting. */
 void AsusWMIControl::reapply()
 {
+	initHotkeys();
 	IOLockLock(lock);
 	if (rgb[0] != ASUS_UNKNOWN)
 		setRGBLocked(rgb[0], rgb[1], rgb[2], rgb[3], rgb[4], false);

@@ -90,6 +90,7 @@ class AsusWMIControl : public IOService {
 	                                 IOService *provider, void *arg, vm_size_t argSize);
 	static void wakeTimerFired(OSObject *owner, IOTimerEventSource *sender);
 	void reapply();
+	void initHotkeys();
 
 public:
 	bool start(IOService *provider) override;
