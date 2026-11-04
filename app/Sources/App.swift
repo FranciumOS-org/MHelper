@@ -4,19 +4,11 @@ import SwiftUI
 
 @main
 struct MHelperApp: App {
-    @StateObject private var ctl = Controller()
-    @StateObject private var mouse = MouseController()
+    @NSApplicationDelegateAdaptor(StatusPanelController.self) private var panel
 
+    // Everything is in the menu-bar panel (StatusPanel.swift); an App needs a scene.
     var body: some Scene {
-        MenuBarExtra {
-            PanelView()
-                .environmentObject(ctl)
-                .environmentObject(mouse)
-                .glassWindow()
-        } label: {
-            Image(systemName: (ctl.policy ?? .balanced).symbol)
-        }
-        .menuBarExtraStyle(.window)
+        Settings { EmptyView() }
     }
 }
 
@@ -24,7 +16,6 @@ struct PanelView: View {
     @EnvironmentObject var ctl: Controller
     @EnvironmentObject var mouse: MouseController
     @State private var tab = 0
-    @State private var confirmEco = false
     private let swatches: [Color] = [.white, .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
 
     var body: some View {
@@ -69,14 +60,18 @@ struct PanelView: View {
         .padding(14)
         .frame(width: 300)
         .glassButtons()
-        .onAppear { ctl.startPolling() }
-        .onDisappear { ctl.stopPolling() }
-        .alert("Turn off the NVIDIA GPU?", isPresented: $confirmEco) {
-            Button("Turn off", role: .destructive) { ctl.setEco(true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The dGPU stays powered off, in Windows too, until you turn Eco mode off again. A reboot may be needed for it to come back.")
-        }
+    }
+
+    private func confirmEco() {
+        let alert = NSAlert()
+        alert.messageText = "Turn off the NVIDIA GPU?"
+        alert.informativeText = "The dGPU stays powered off, in Windows too, until you turn Eco mode off again. A reboot may be needed for it to come back."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Turn off").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { ctl.setEco(true) }
     }
 
     private var notLoaded: some View {
@@ -270,7 +265,7 @@ struct PanelView: View {
             if ctl.features.contains(.dgpu) {
                 Toggle("Eco mode (NVIDIA GPU off)", isOn: Binding(
                     get: { ctl.status?.dgpuDisabled ?? false },
-                    set: { on in if on { confirmEco = true } else { ctl.setEco(false) } }))
+                    set: { on in if on { confirmEco() } else { ctl.setEco(false) } }))
                     .disabled(ctl.status?.gpuMuxHybrid == false)
                 if ctl.status?.gpuMuxHybrid == false {
                     Text("The GPU MUX is in dGPU-only mode; switch it back in Windows first.")

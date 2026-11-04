@@ -106,8 +106,10 @@ struct HexField: View {
         var h = cleaned.lowercased()
         if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }  // f80 → ff8800
         guard let c = Color(hex: h) else { return }
-        color = c
         text = h.uppercased()
+        // This also runs when the field just loses focus: nothing typed, nothing sent.
+        guard h != color.hex else { return }
+        color = c
         onChange()
     }
 }
