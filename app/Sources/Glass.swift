@@ -94,7 +94,8 @@ private struct PanelGlass: NSViewRepresentable {
         // Strong but narrow: the bending stays in a thin band at the edges.
         "inputInnerRefractionAmount": -200,
         "inputInnerRefractionHeight": 16,
-        "inputBlurRadius": 12,
+        "inputBlurRadius": 5,
+        "inputFaceOpacity": 0.4,
     ]
 
     final class GlassView: NSGlassEffectView {
