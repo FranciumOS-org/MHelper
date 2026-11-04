@@ -39,17 +39,7 @@ calibration. If a remapped button gets in your way, *Reset all buttons* undoes t
 an issue. If macOS blocks access, allow MHelper under System Settings → Privacy &
 Security → Input Monitoring.
 
-**Mice:** every mouse G-Helper supports is in the table (`app/Sources/MouseModels.swift`):
-Chakram (X, Core), Gladius II / III (Aimpoint, Eva 2, PNK, COD), Harpe Ace (Aim Lab,
-Extreme, Mini) and Harpe II Ace, Keris (Wireless, EVA, Aimpoint, II Ace, II Origin),
-Pugio / Pugio II, Spatha X, Strix Carry / Evolve / Impact I-III, TUF Gaming M3 / M4 / M5,
-TX Gaming Mouse, MD200 — wired, wireless dongle and Omni receiver. Only the Strix
-Impact III has been tried on macOS so far; if yours works (or doesn't), please say so in
-an issue.
-
-Other ASUS laptops that Linux `asus-wmi` supports (TUF, ROG, Zenbook, Vivobook) should
-work for the features their firmware has. Please report your model: see
-[Reporting a laptop](#reporting-a-laptop).
+Everything else MHelper should work with is under [Supported devices](#supported-devices).
 
 ## Requirements
 
@@ -176,3 +166,32 @@ Built with acidanthera's [MacKernelSDK](https://github.com/acidanthera/MacKernel
 
 MHelper is GPL-2.0. It isn't affiliated with or endorsed by ASUS; "ASUS", "TUF" and
 "ROG" are ASUS trademarks, used only to say which laptops this is for.
+
+## Supported devices
+
+"Supported" means the code handles the device. Only the laptop and mouse under
+[Tested](#tested) have actually been tried on macOS; if yours works (or doesn't), please
+say so in an issue. See [Reporting a laptop](#reporting-a-laptop).
+
+### Laptops
+
+ASUS laptops that Linux `asus-wmi` supports should work, for the features their firmware
+has: TUF, ROG, Zenbook and Vivobook with the `ATKD` ACPI device.
+
+### Mice
+
+Every mouse G-Helper supports, wired and over a wireless dongle or Omni receiver where
+the model has them (`app/Sources/MouseModels.swift`):
+
+| Family | Models |
+|---|---|
+| ROG Chakram | Chakram, Chakram Core, Chakram X |
+| ROG Gladius | Gladius II, II Origin, II Origin COD, II PNK LTD, II Wireless; Gladius III, III Aimpoint, III Eva 2 |
+| ROG Harpe | Harpe Ace Aim Lab Edition, Ace Extreme, Ace Mini; Harpe II Ace |
+| ROG Keris | Keris, Keris EVA Edition, Keris Wireless Aimpoint; Keris II Ace, II Origin, II Origin KJP |
+| ROG Pugio | Pugio, Pugio II |
+| ROG Spatha | Spatha X |
+| ROG Strix | Carry, Evolve, Impact, Impact II (also Electro Punk, Moonlight White), Impact III |
+| TUF Gaming | M3, M3 Gen II, M4 Air, M4 Wireless, M5, Mini Miku Edition |
+| TX Gaming | TX Gaming Mouse, TX Gaming Mouse Mini |
+| ASUS | MD200 |
