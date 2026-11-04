@@ -41,6 +41,11 @@ GOOD TO KNOW
    - Keyboard colours reset at reboot unless you click "Save to firmware".
    - Eco mode turns the NVIDIA GPU off, also in Windows, until you turn Eco
      off again (a reboot may be needed for it to come back).
+   - Fan curves are yours to get right: too little fan at high temperatures
+     can overheat the laptop. "Use firmware curve" undoes a custom one.
+   - For MHelper's own Fn keys (Fn+F5 mode, Fn+F4 Aura, keyboard light),
+     switch AsusSMC off:  sudo Extras/asussmc.sh off   ("on" undoes it)
+     With AsusSMC loaded, AsusSMC keeps the Fn keys.
 
 EXTRAS FOLDER
 
@@ -51,6 +56,7 @@ EXTRAS FOLDER
                             sudo Extras/load.sh probe
    - install.sh         put the kext in your EFI (see step 1);
      uninstall.sh       uninstall.sh switches it off again
+   - asussmc.sh         switch AsusSMC off/on in your EFI (see above)
    - load.sh/unload.sh  try the kext without putting it in your EFI
                         (needs unsigned kexts allowed; gone after a reboot):
                             sudo Extras/load.sh

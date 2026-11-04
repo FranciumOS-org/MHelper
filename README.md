@@ -10,11 +10,13 @@ Linux's `asus-wmi` driver and G-Helper on Windows. It works alongside AsusSMC.
 | | |
 |---|---|
 | Performance | Silent / Balanced / Turbo |
-| Fans | CPU and GPU fan RPM, live |
-| Keyboard | Brightness 0–3; RGB colour (wheel, hex, swatches), Static / Breathing / Colour cycle / Strobe, speed; lit while asleep; save to firmware |
+| Fans | CPU, GPU and mid fan RPM, live; custom fan curve per fan and mode |
+| Keyboard | Brightness 0–3; RGB colour (wheel, hex, swatches), Static / Breathing / Colour cycle / Strobe, speed; lit while asleep; save to firmware. TUF keyboards through the firmware, ROG keyboards over USB |
+| Fn keys | Without AsusSMC: media, screen and keyboard brightness, touchpad, sleep, Fn+F5 mode, Fn+F4 Aura effect, Fn lock |
 | Battery | Charge limit (60 / 80 / 100 %) |
 | Display & GPU | Panel overdrive; Eco mode (NVIDIA dGPU off) |
-| ROG / TUF mice | DPI slots, polling rate, angle snapping, per-zone lighting (Mouse tab; no kext needed). 67 models from G-Helper's list, see below |
+| System | Fn lock, boot sound |
+| ROG / TUF mice | DPI slots, polling rate, angle snapping, per-zone lighting, button bindings; battery, auto power-off, lift-off and debounce on models that have them (Mouse tab; no kext needed). 67 models from G-Helper's list, see below |
 
 The app only shows what your laptop's firmware reports, so it adapts to each model.
 Settings are reapplied at login and after sleep.
@@ -23,8 +25,16 @@ Settings are reapplied at login and after sleep.
 
 | Laptop | Status |
 |---|---|
-| ASUS TUF Gaming A15 FA507NU (2023) | Everything above works. Eco mode not yet tested. |
-| ROG Strix Impact III (wired, `0b05:1a88`) | DPI, polling, angle snapping, lighting |
+| ASUS TUF Gaming A15 FA507NU (2023) | Modes, fan RPM, keyboard brightness and RGB, charge limit work. Not yet tested: Eco mode, overdrive, lit while asleep, reapply after sleep, fan curves, Fn keys, Fn lock, boot sound. |
+| ROG Strix Impact III (wired, `0b05:1a88`) | DPI, polling, angle snapping, lighting. Not yet tested: button bindings. |
+
+**Mouse battery, power-off, lift-off, debounce and button bindings** haven't been tried
+on any mouse yet. On most models, changing lift-off also resets the sensor's surface
+calibration. If a remapped button gets in your way, *Reset all buttons* undoes them all.
+
+**ROG keyboards over USB** haven't been tried on any laptop yet; please report yours in
+an issue. If macOS blocks access, allow MHelper under System Settings → Privacy &
+Security → Input Monitoring.
 
 **Mice:** every mouse G-Helper supports is in the table (`app/Sources/MouseModels.swift`):
 Chakram (X, Core), Gladius II / III (Aimpoint, Eva 2, PNK, COD), Harpe Ace (Aim Lab,
@@ -99,6 +109,20 @@ It lives in the menu bar (no Dock icon). Tick **Open at login** in its panel.
     mhelper charge 80
     mhelper overdrive 0|1
     mhelper eco 0|1                  # 1 = NVIDIA dGPU off
+    mhelper fnlock 0|1
+    mhelper bootsound 0|1
+    mhelper curve cpu|gpu|mid [silent|balanced|turbo]    # show a fan curve
+    mhelper curve cpu mode set 40:10,50:20,...           # 8 points, °C:%
+    mhelper curve cpu mode off                           # back to the firmware's curve
+
+The command line's fan curves last until the kext unloads or the laptop restarts; the
+app saves its own and sets them again at login.
+
+## Fn keys
+
+With AsusSMC loaded, it keeps the Fn keys and MHelper leaves them alone. For MHelper's
+own Fn keys (Fn+F5 mode, Fn+F4 Aura, keyboard light and the rest), remove AsusSMC from
+your EFI; `sudo Extras/asussmc.sh off` switches its config entry and `on` brings it back.
 
 ## Safety
 
@@ -111,6 +135,9 @@ It lives in the menu bar (no Dock icon). Tick **Open at login** in its panel.
   MHelper refuses Eco while the GPU MUX is in dGPU-only mode, like Linux does.
 - MHelper never changes the GPU MUX (dGPU-only would mean a black screen in macOS)
   and doesn't touch CPU/GPU power limits.
+- **Fan curves** are yours to get right: too little fan at high temperatures can
+  overheat the laptop. *Use firmware curve* undoes a custom one.
+- On **ROG USB keyboards** every colour change is stored in the keyboard, as in G-Helper.
 
 ## Reporting a laptop
 
@@ -130,8 +157,9 @@ Command Line Tools are enough (no Xcode):
 ## Not working yet
 
 - Changing the refresh rate (needs a GPU driver for the iGPU)
-- Fan curves, the Fn+F5 fan key, macOS's own keyboard-brightness keys
-- ROG keyboards with Aura over USB
+- macOS's own keyboard-brightness slider
+- CPU/GPU power limits (TGP, PPT)
+- Mouse rapid fire and low-battery warning
 
 ## Credits and licence
 

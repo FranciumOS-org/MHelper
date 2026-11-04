@@ -19,17 +19,27 @@ Not yet tested: reapply after wake, Eco, overdrive write, RGB power states.
 - Charge limit (RSOC), panel overdrive, Fn-lock, boot sound.
 - Reapply settings after wake.
 
-## M2 — menu-bar app (SwiftUI, no Xcode needed: swiftc + bundle script)   ← now ✓ 2026-10-04, colour wheel + hex field
+Written, not yet run on hardware: Fn-lock (key 0x4E too), boot sound, mid fan RPM.
+
+## M2 — menu-bar app (SwiftUI, no Xcode needed: swiftc + bundle script)   ✓ 2026-10-04, colour wheel + hex field
 Mode switcher, brightness, colour picker + effects, fan RPM, Eco toggle,
 charge limit. Saves settings; applies at login.
+Written, not yet run on hardware: following Fn-key changes, Fn-lock and boot-sound toggles.
 
 ## M3 — native macOS integration
-Keyboard backlight through VirtualSMC/AsusSMC so the system slider and keys work;
-Fn+F5 (fan key) cycles modes.
+Written, needs a test without AsusSMC (efi/asussmc.sh off): the kext reads _WED for
+the Fn keys: media and brightness keys, touchpad, sleep, keyboard light, Fn+F5 mode
+(cycles modes), Fn+F4 Aura.
+Not done: keyboard backlight through VirtualSMC so the system slider works.
 
 ## M4 — more hardware
-ROG Aura keyboards over USB HID (N-KEY device, as G-Helper does) from the app,
-no kext; fan curves (CPU/GPU/MID_FAN_CURVE); TGP / PPT with firmware limits.
+Written, not yet run on hardware:
+- Fan curves (CPU/GPU/MID_FAN_CURVE): kext, `mhelper curve`, app editor; the app saves them.
+- ROG Aura keyboards over USB HID (N-KEY device, as G-Helper does) from the app, no
+  kext: app/Sources/AuraUSB.swift. The FA507NU has no such device, so this needs a
+  tester with a ROG laptop.
+Not done: TGP / PPT. DSTS only reports presence, not limits, so CLAUDE.md's rule
+("no PPT/TGP writes without explicit limits from DSTS") can't be met as it stands.
 
 ## Release   ← 0.1.0, github.com/FranciumOS-org/MHelper
 GPL-2.0. Testers' guide + log collector; the probe doubles as a "send us your
@@ -40,4 +50,7 @@ Refresh rate waits for the Rembrandt iGPU work (~/Developer/RembrandtGPU).
 tools/rogmouse and the app's Mouse tab (app/Sources/RogMouse.swift), protocol from
 G-Helper AsusMouse.cs. Strix Impact III verified. All 67 G-Helper mouse models in app/Sources/MouseModels.swift (quirk flags for the
 older protocols, Omni receiver detection via 01 A0). Only the Impact III is tested.
-Not yet: battery, power-off, lift-off, debounce, button bindings; Balteus/Bulwark.
+Written, not yet run on a mouse: button bindings (app and rogmouse; the Impact III can
+test these), and battery, power-off, lift-off, debounce (app only; G-Helper gives the
+Impact III none of them, so these need another mouse).
+Not yet: rapid fire, low-battery warning; Balteus/Bulwark.
