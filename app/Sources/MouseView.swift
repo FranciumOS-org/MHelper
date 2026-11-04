@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
-// The Mouse tab: DPI slots, polling rate, angle snapping, lighting.
+// The Mouse tab: DPI slots, polling rate, angle snapping, lighting, battery,
+// power-off, lift-off, debounce, buttons.
 import SwiftUI
 
 struct MouseView: View {
     @EnvironmentObject var mouse: MouseController
     @State private var dpiText = ["", "", "", ""]
+    @State private var buttonsExpanded = false
     private let swatches: [Color] = [.white, .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
 
     var body: some View {
@@ -25,7 +27,9 @@ struct MouseView: View {
                 if let st = mouse.state {
                     dpiSection(model, st)
                     sensorSection(model, st)
+                    if st.battery != nil || st.powerOff != nil { powerSection(st) }
                     if model.hasRGB { lightSection(model, st) }
+                    if let buttons = st.buttons { buttonSection(model, buttons) }
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -107,7 +111,78 @@ struct MouseView: View {
                     get: { st.angleSnapping },
                     set: { mouse.setAngleSnapping($0) }))
             }
+            if let liftOff = st.liftOff {
+                Picker("Lift-off", selection: Binding(
+                    get: { liftOff },
+                    set: { mouse.setLiftOff($0) })) {
+                    Text("Low").tag(0)
+                    Text("High").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .help("Changing this also resets the sensor's surface calibration")
+            }
+            if let debounce = st.debounce {
+                Picker("Debounce", selection: Binding(
+                    get: { debounce },
+                    set: { mouse.setDebounce($0) })) {
+                    ForEach(mouseDebounceChoices, id: \.code) { Text($0.title).tag($0.code) }
+                }
+            }
         }
+    }
+
+    // MARK: Power
+
+    private func powerSection(_ st: MouseState) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header("Power")
+            if let battery = st.battery {
+                Label("\(battery)%\(st.charging ? ", charging" : "")",
+                      systemImage: st.charging ? "battery.100.bolt" : "battery.50")
+            }
+            if let powerOff = st.powerOff {
+                Picker("Turn off after", selection: Binding(
+                    get: { powerOff },
+                    set: { mouse.setPowerOff($0) })) {
+                    ForEach(mousePowerOffChoices, id: \.code) { Text($0.title).tag($0.code) }
+                }
+            }
+        }
+    }
+
+    // MARK: Buttons
+
+    private func buttonSection(_ model: MouseModel, _ buttons: [UInt16]) -> some View {
+        DisclosureGroup("Buttons", isExpanded: $buttonsExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(model.buttons.indices, id: \.self) { i in
+                            Picker(model.buttons[i].name, selection: Binding(
+                                get: { buttons[i] },
+                                set: { mouse.setBinding(i, code: $0) })) {
+                                if !MouseBinding.isKnown(buttons[i]) {
+                                    Text(MouseBinding.name(buttons[i])).tag(buttons[i])
+                                }
+                                ForEach(MouseBinding.groups, id: \.title) { group in
+                                    Section(group.title) {
+                                        ForEach(group.items, id: \.code) { Text($0.name).tag($0.code) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+                Button("Reset all buttons") { mouse.resetBindings() }
+                    .controlSize(.small)
+                Text("Not every mouse has every button listed here.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 6)
+        }
+        .font(.caption)
     }
 
     // MARK: Lighting

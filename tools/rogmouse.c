@@ -13,6 +13,9 @@
  *   rogmouse poll <125|250|500|1000>       polling rate
  *   rogmouse snap <0|1>                    angle snapping
  *   rogmouse light <logo|wheel|all> <static|breathe|cycle|react|off> [rrggbb] [brightness 0-100]
+ *   rogmouse buttons                       what each button does
+ *   rogmouse bind <button> <hex code>      remap a button (codes in app/Sources/MouseModels.swift)
+ *   rogmouse bind reset                    every button back to its own function
  *   rogmouse raw <hex bytes...>            send one packet, print the answer
  *
  * Every change is followed by "save" (50 03), as G-Helper does, so it stays in
@@ -207,6 +210,31 @@ static int status(int verbose)
 	return 0;
 }
 
+/* Reported by 12 05 00 in this order */
+static const struct { const char *name; uint16_t source; } kButtons[] = {
+	{ "left", 0x01F0 }, { "right", 0x01F1 }, { "scroll", 0x01F2 }, { "back", 0x01E4 },
+	{ "forward", 0x01E5 }, { "dpi", 0x01E6 }, { "up", 0x01E8 }, { "down", 0x01E9 },
+};
+#define BUTTONS (int)(sizeof(kButtons) / sizeof(kButtons[0]))
+
+static int showButtons(void)
+{
+	static const uint8_t p[] = { 0x12, 0x05, 0x00, 0x00, 0x00 };
+	uint8_t r[REPORT];
+	if (command(p, sizeof(p), 2, r))
+		return 1;
+	for (int i = 0; i < BUTTONS; i++)
+		printf("  %-8s 0x%04x\n", kButtons[i].name, (unsigned)(r[4 + i * 2] | r[5 + i * 2] << 8));
+	return 0;
+}
+
+static int bind(uint16_t source, uint16_t code)
+{
+	uint8_t p[] = { 0x51, 0x21, 0x00, 0x00, (uint8_t)source, (uint8_t)(source >> 8),
+	                (uint8_t)code, (uint8_t)(code >> 8) };
+	return command(p, sizeof(p), 2, NULL);
+}
+
 static int parseMode(const char *s, uint8_t *m)
 {
 	if (!strcmp(s, "static"))  { *m = 0x00; return 0; }
@@ -234,6 +262,9 @@ static int usage(void)
 	        "       rogmouse poll <125|250|500|1000>\n"
 	        "       rogmouse snap <0|1>\n"
 	        "       rogmouse light <logo|wheel|all> <static|breathe|cycle|react|off> [rrggbb] [0-100]\n"
+	        "       rogmouse buttons\n"
+	        "       rogmouse bind <left|right|scroll|back|forward|dpi|up|down> <hex code>\n"
+	        "       rogmouse bind reset\n"
 	        "       rogmouse raw <hex bytes...>\n");
 	return 2;
 }
@@ -293,6 +324,25 @@ int main(int argc, char **argv)
 		if (br < 0 || br > 100)
 			return usage();
 		rc = setLight(zone, mode, rgb, br);
+	} else if (!strcmp(cmd, "buttons")) {
+		return showButtons();
+	} else if (!strcmp(cmd, "bind") && argc >= 3) {
+		rc = 0;
+		if (!strcmp(argv[2], "reset")) {
+			for (int i = 0; i < BUTTONS && rc == 0; i++)
+				rc = bind(kButtons[i].source, kButtons[i].source);
+		} else {
+			int button = -1;
+			for (int i = 0; i < BUTTONS; i++)
+				if (!strcmp(argv[2], kButtons[i].name))
+					button = i;
+			if (button < 0 || argc < 4)
+				return usage();
+			rc = bind(kButtons[button].source, (uint16_t)strtoul(argv[3], NULL, 16));
+		}
+		if (rc == 0)
+			rc = save();
+		return rc == 0 ? showButtons() : 1;
 	} else if (!strcmp(cmd, "raw") && argc >= 3) {
 		uint8_t p[REPORT] = { 0 }, r[REPORT];
 		int n = 0;

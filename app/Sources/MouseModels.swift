@@ -2,8 +2,9 @@
 // ROG / TUF mice: one entry per model, from G-Helper's
 // app/Peripherals/Mouse/Models/*.cs (seerge/g-helper, fetched 2026-10-09),
 // with each class's inherited overrides flattened. Only what the Mouse tab uses:
-// DPI, polling rate, angle snapping, lighting. Balteus (mouse pad) and Bulwark
-// Dock are left out: they aren't mice and need their own packets.
+// DPI, polling rate, angle snapping, lighting, battery, power-off, lift-off,
+// debounce, buttons. Balteus (mouse pad) and Bulwark Dock are left out: they
+// aren't mice and need their own packets.
 import Foundation
 
 enum MouseZone: UInt8 {
@@ -20,8 +21,8 @@ enum MouseZone: UInt8 {
 /// Packet differences between mouse families (G-Helper overrides).
 struct MouseQuirks: OptionSet {
     let rawValue: Int
-    /// Polling read at byte 9, write 51 31 02; angle snapping read at 13, write 51 31 04
-    /// (Gladius II, Strix Carry, Strix Impact, TUF M5).
+    /// Polling read at byte 9, write 51 31 02; angle snapping read at 13, write 51 31 04;
+    /// debounce read at 11, write 51 31 03 (Gladius II, Strix Carry, Strix Impact, TUF M5).
     static let legacySensor  = MouseQuirks(rawValue: 1 << 0)
     /// Only the polling *read* is at byte 9 (Pugio).
     static let pollingReadAt9 = MouseQuirks(rawValue: 1 << 1)
@@ -43,6 +44,97 @@ struct MouseQuirks: OptionSet {
     static let slotAt11      = MouseQuirks(rawValue: 1 << 9)
 }
 
+/// Settings a model has, and how its packets for them differ (G-Helper Has*() and overrides).
+struct MouseFeatures: OptionSet {
+    let rawValue: Int
+    static let battery      = MouseFeatures(rawValue: 1 << 0)
+    static let autoPowerOff = MouseFeatures(rawValue: 1 << 1)
+    static let liftOff      = MouseFeatures(rawValue: 1 << 2)
+    static let debounce     = MouseFeatures(rawValue: 1 << 3)
+    /// Battery comes in steps of 25 %.
+    static let batterySteps = MouseFeatures(rawValue: 1 << 4)
+    /// Lift-off read at byte 5, write 51 35 00 00 value.
+    static let liftOffShort = MouseFeatures(rawValue: 1 << 5)
+    /// Strix Carry: battery at byte 7, power-off at 5, no low-battery warning.
+    static let energyCarry  = MouseFeatures(rawValue: 1 << 6)
+}
+
+/// One remappable button. `group` and `position` say where 12 05 reports it;
+/// a nil group means the mouse can't report it, so the app remembers what it wrote.
+struct MouseButton {
+    var source: UInt16
+    var name: String
+    var group: UInt8? = 0
+    var position = 0
+
+    private static func group0(_ names: [(UInt16, String)]) -> [MouseButton] {
+        names.enumerated().map { MouseButton(source: $1.0, name: $1.1, position: $0) }
+    }
+    private static let standardNames: [(UInt16, String)] = [
+        (0x01F0, "Left click"), (0x01F1, "Right click"), (0x01F2, "Scroll click"), (0x01E4, "Side back"),
+        (0x01E5, "Side forward"), (0x01E6, "DPI button"), (0x01E8, "Scroll up"), (0x01E9, "Scroll down"),
+    ]
+    private static func joystick(from first: UInt16 = 0x01D0) -> [MouseButton] {
+        [("Joystick up", 0), ("Joystick down", 1), ("Joystick forward", 2), ("Joystick back", 3)].map {
+            MouseButton(source: first + $0.1, name: $0.0, group: nil)
+        }
+    }
+    static let standard = group0(standardNames)
+    static let chakram = standard + joystick()
+    static let chakramX: [MouseButton] = [
+        MouseButton(source: 0x01F0, name: "Left click", position: 0),
+        MouseButton(source: 0x01F1, name: "Right click", position: 1),
+        MouseButton(source: 0x01F2, name: "Scroll click", position: 2),
+        MouseButton(source: 0x01E6, name: "DPI button", position: 5),
+        MouseButton(source: 0x01E8, name: "Scroll up", position: 6),
+        MouseButton(source: 0x01E9, name: "Scroll down", position: 7),
+    ] + joystick() + [
+        MouseButton(source: 0x01EA, name: "Side button A", group: 1, position: 2),
+        MouseButton(source: 0x01EB, name: "Side button B", group: 1, position: 3),
+        MouseButton(source: 0x01EC, name: "Side button C", group: 1, position: 4),
+        MouseButton(source: 0x01ED, name: "Side button D", group: 1, position: 5),
+    ]
+    static let spathaX = standard + (0..<6).map {
+        MouseButton(source: 0x01EA + UInt16($0), name: "Side button \($0 + 1)", group: 1, position: $0)
+    }
+}
+
+/// What a button can do (G-Helper's binding lists). Rapid fire isn't here: it needs
+/// a rate setting of its own. HID key codes; on a Mac "Win" is Command, "Alt" Option.
+enum MouseBinding {
+    static let groups: [(title: String, items: [(code: UInt16, name: String)])] = [
+        ("Mouse", [(0x01F0, "Left click"), (0x01F1, "Right click"), (0x01F2, "Middle click"),
+                   (0x01E3, "Double click"), (0x01E4, "Back"), (0x01E5, "Forward"), (0x01E6, "DPI switch"),
+                   (0x01E7, "Target focus"), (0x01E8, "Scroll up"), (0x01E9, "Scroll down"), (0x0000, "Disabled")]),
+        ("Media", [(0x00F6, "Volume up"), (0x00F5, "Volume down"), (0x00F2, "Next track"),
+                   (0x00F3, "Previous track"), (0x00F4, "Mute"), (0x00F0, "Play/Pause"), (0x00F1, "Stop")]),
+        ("Keyboard", keys),
+    ]
+    private static let keys: [(code: UInt16, name: String)] = {
+        var k = [(code: UInt16, name: String)]()
+        for (i, c) in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".enumerated() { k.append((0x04 + UInt16(i), String(c))) }
+        for (i, c) in "1234567890".enumerated() { k.append((0x1E + UInt16(i), String(c))) }
+        k += [(0x28, "Return"), (0x29, "Escape"), (0x2A, "Delete (backspace)"), (0x2B, "Tab"), (0x2C, "Space"),
+              (0x2D, "-"), (0x2E, "="), (0x2F, "["), (0x30, "]"), (0x33, ";"), (0x34, "'"), (0x36, ","),
+              (0x37, "."), (0x38, "/")]
+        for i in 0..<12 { k.append((0x3A + UInt16(i), "F\(i + 1)")) }
+        for i in 0..<12 { k.append((0x68 + UInt16(i), "F\(i + 13)")) }
+        k += [(0x49, "Insert"), (0x4A, "Home"), (0x4B, "Page up"), (0x4C, "Forward delete"), (0x4D, "End"),
+              (0x4E, "Page down"), (0x4F, "Right"), (0x50, "Left"), (0x51, "Down"), (0x52, "Up")]
+        for i in 0..<9 { k.append((0x59 + UInt16(i), "Num \(i + 1)")) }
+        k += [(0x62, "Num 0"), (0x63, "Num ."), (0xE0, "Left Control"), (0xE1, "Left Shift"), (0xE2, "Left Option"),
+              (0xE3, "Left Command"), (0xE4, "Right Control"), (0xE5, "Right Shift"), (0xE6, "Right Option"),
+              (0xE7, "Right Command")]
+        return k
+    }()
+
+    static func name(_ code: UInt16) -> String {
+        for g in groups { if let i = g.items.first(where: { $0.code == code }) { return i.name } }
+        return String(format: "Other (0x%04X)", code)
+    }
+    static func isKnown(_ code: UInt16) -> Bool { groups.contains { $0.items.contains { $0.code == code } } }
+}
+
 struct MouseModel {
     var pid: Int
     /// For mice behind the Omni receiver (0x1ACE): the PIDs the receiver reports for this mouse.
@@ -62,6 +154,8 @@ struct MouseModel {
     var modes: [MouseLightMode] = MouseLightMode.allCases
     var maxBrightness = 100
     var quirks: MouseQuirks = []
+    var features: MouseFeatures = []
+    var buttons = MouseButton.standard
 
     var hasRGB: Bool { !zones.isEmpty }
     var isOmni: Bool { !omniPids.isEmpty }
@@ -242,8 +336,47 @@ struct MouseModel {
         add(miku.with(pid: 0x1C56, name: "TUF Gaming Mini Miku Edition (Wired)"))
         add(MouseModel(pid: 0x1898, name: "TUF Gaming M5", dpiSlots: 2, maxDPI: 6_200, dpiStep: 100, zones: [.logo],
                        modes: sbcr, maxBrightness: 4, quirks: [.legacySensor, .reactIs3]))
-        return m
+        return m.map(applyingFeatures)
     }()
+
+    /// A stable ID for this model: its PID, or the paired mouse's PID behind an Omni receiver.
+    var key: Int { omniPids.first ?? pid }
+
+    /// G-Helper's flattened Has*() per class, by `key`. A PID not listed has none of these.
+    private static let featureTable: [(features: MouseFeatures, keys: [Int])] = {
+        let bpld: MouseFeatures = [.battery, .autoPowerOff, .liftOff, .debounce]
+        let bpl: MouseFeatures = [.battery, .autoPowerOff, .liftOff]
+        let bpd: MouseFeatures = [.battery, .autoPowerOff, .debounce]
+        return [
+            (bpld, [0x1A1A, 0x1A18, 0x1A72, 0x1A70, 0x1B0C, 0x1B0A, 0x197F, 0x197D, 0x1A94, 0x1A92, 0x1B67, 0x1B68,
+                    0x1A68, 0x1A66]),
+            (bpld.union(.batterySteps), [0x18E5, 0x18E3, 0x1908, 0x1906]),
+            (bpld.union([.batterySteps, .liftOffShort]), [0x1960, 0x195E, 0x1A59, 0x1A57, 0x1949, 0x1947]),
+            (bpld.union(.energyCarry), [0x18B4]),
+            (bpl, [0x1B63, 0x1B65, 0x1C69, 0x1AD0, 0x1B16, 0x1B1A, 0x1C0C, 0x1C0E, 0x1D4C, 0x1D4E, 0x1979, 0x1977,
+                   0x1AD7]),
+            (bpd, [0x19F4, 0x1A8D, 0x1AF5, 0x1AF3, 0x1C57, 0x1C56]),
+            (bpd.union(.batterySteps), [0x18A0]),
+            ([.battery, .debounce], [0x1A24]),
+            ([.liftOff, .debounce], [0x1877, 0x1845, 0x18B1, 0x18CD, 0x197B, 0x185B]),
+            ([.liftOff, .debounce, .liftOffShort], [0x195C]),
+            ([.liftOff], [0x1846, 0x1A03]),
+            ([.liftOff, .liftOffShort], [0x1958]),
+            ([.debounce], [0x1847, 0x18E1, 0x1956, 0x19D2, 0x1910, 0x1A9B, 0x1898]),
+        ]
+    }()
+
+    private static func applyingFeatures(_ model: MouseModel) -> MouseModel {
+        var m = model
+        m.features = featureTable.first { $0.keys.contains(m.key) }?.features ?? []
+        switch m.key {
+        case 0x18E5, 0x18E3: m.buttons = MouseButton.chakram
+        case 0x1A1A, 0x1A18: m.buttons = MouseButton.chakramX
+        case 0x1979, 0x1977: m.buttons = MouseButton.spathaX
+        default: break
+        }
+        return m
+    }
 
     /// A copy with a different PID and name (and optional changes), like a G-Helper subclass.
     func with(pid: Int, name: String, _ change: (inout MouseModel) -> Void = { _ in }) -> MouseModel {

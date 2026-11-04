@@ -56,7 +56,7 @@ final class MouseController: ObservableObject {
         color = Color(red: Double(l.r) / 255, green: Double(l.g) / 255, blue: Double(l.b) / 255)
     }
 
-    func refresh() { run { _ in } }
+    func refresh() { run { $0.retryButtons() } }
 
     func currentLight(_ st: MouseState? = nil) -> MouseLight {
         let s = st ?? state
@@ -73,6 +73,11 @@ final class MouseController: ObservableObject {
     }
     func setPolling(_ hz: Int) { run { try $0.setPolling(hz) } }
     func setAngleSnapping(_ on: Bool) { run { try $0.setAngleSnapping(on) } }
+    func setPowerOff(_ code: UInt8) { run { try $0.setPowerOff(code) } }
+    func setLiftOff(_ value: Int) { run { try $0.setLiftOff(value) } }
+    func setDebounce(_ code: UInt8) { run { try $0.setDebounce(code) } }
+    func setBinding(_ index: Int, code: UInt16) { run { try $0.setBinding(index, code: code) } }
+    func resetBindings() { run { try $0.resetBindings() } }
 
     func setZone(_ z: Int?) {
         zone = z

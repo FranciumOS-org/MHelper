@@ -21,7 +21,21 @@ struct MouseState {
     var pollingHz: Int
     var angleSnapping: Bool
     var lights: [MouseLight]           // one per model zone
+    // nil: this model doesn't have it, or the mouse didn't answer (asleep)
+    var battery: Int?                  // percent
+    var charging = false
+    var powerOff: UInt8?               // firmware code, see mousePowerOffChoices
+    var liftOff: Int?                  // 0 low, 1 high
+    var debounce: UInt8?               // firmware code 2...7
+    var buttons: [UInt16]?             // one per model.buttons
 }
+
+/// Auto power-off choices (G-Helper PowerOffSetting)
+let mousePowerOffChoices: [(code: UInt8, title: String)] = [
+    (0, "1 min"), (1, "2 min"), (2, "3 min"), (3, "5 min"), (4, "10 min"), (0xFF, "Never"),
+]
+/// Debounce choices: codes 2-7 are 12-32 ms (G-Helper DebounceTime, MinDebounce-MaxDebounce)
+let mouseDebounceChoices: [(code: UInt8, title: String)] = (2...7).map { (UInt8($0), "\($0 * 4 + 4) ms") }
 
 enum MouseError: Error, CustomStringConvertible {
     case noAnswer, refused, write(IOReturn), open(IOReturn)
@@ -120,6 +134,8 @@ final class RogMouse {
     let model: MouseModel
     private let channel: HIDChannel
     private let queue = DispatchQueue(label: "mhelper.mouse")
+    /// The mouse didn't answer 12 05: don't wait for it again on every re-read.
+    private var buttonsMissing = false
 
     init(model: MouseModel, channel: HIDChannel) {
         self.model = model
@@ -214,9 +230,58 @@ final class RogMouse {
                 }
             }
 
-            return MouseState(dpi: dpi, dpiColors: colors, dpiSlot: slot, pollingHz: hz,
-                              angleSnapping: angle, lights: lights)
+            var state = MouseState(dpi: dpi, dpiColors: colors, dpiSlot: slot, pollingHz: hz,
+                                   angleSnapping: angle, lights: lights)
+            let f = model.features
+            if f.contains(.battery) || f.contains(.autoPowerOff), let e = try? command([0x12, 0x07]) {
+                let carry = f.contains(.energyCarry)
+                if f.contains(.battery) {
+                    let raw = Int(g(e, carry ? 7 : 5))
+                    let percent = carry || f.contains(.batterySteps) ? raw * 25 : raw
+                    // A mouse on standby reports 0 (G-Helper treats it as gone).
+                    if percent > 0 { state.battery = min(percent, 100) }
+                    state.charging = g(e, 10) > 0
+                }
+                if f.contains(.autoPowerOff) { state.powerOff = g(e, carry ? 5 : 6) }
+            }
+            if f.contains(.liftOff), let l = try? command([0x12, 0x06]) {
+                state.liftOff = min(Int(g(l, f.contains(.liftOffShort) ? 5 : 8)), 1)
+            }
+            if f.contains(.debounce) {
+                state.debounce = min(max(g(s, legacy ? 11 : 15), 2), 7)
+            }
+            state.buttons = readButtons()
+            return state
         }
+    }
+
+    private func readButtons() -> [UInt16]? {
+        if buttonsMissing { return nil }
+        var answers = [UInt8: [UInt8]]()
+        for group in Set(model.buttons.compactMap(\.group)) {
+            guard let a = try? command([0x12, 0x05, group, 0x00, 0x00]) else {
+                buttonsMissing = true
+                return nil
+            }
+            answers[group] = a
+        }
+        let saved = UserDefaults.standard
+        return model.buttons.map { b in
+            guard let group = b.group, let a = answers[group] else {
+                return (saved.object(forKey: writeOnlyKey(b)) as? Int).map { UInt16($0) } ?? b.source
+            }
+            let off = 5 + b.position * 2
+            return UInt16(g(a, off)) | UInt16(g(a, off + 1)) << 8
+        }
+    }
+
+    private func writeOnlyKey(_ b: MouseButton) -> String {
+        String(format: "mouseBinding.%04X.%04X", model.key, b.source)
+    }
+
+    /// Ask for the buttons again on the next read (a sleeping mouse answers nothing).
+    func retryButtons() {
+        queue.sync { buttonsMissing = false }
     }
 
     // MARK: write (each followed by save, as G-Helper does)
@@ -259,6 +324,60 @@ final class RogMouse {
         let sub: UInt8 = model.quirks.contains(.legacySensor) ? 0x04 : 0x06
         try queue.sync {
             _ = try command([0x51, 0x31, sub, 0x00, on ? 1 : 0])
+            try save()
+        }
+    }
+
+    /// Power-off shares a packet with the low-battery warning, so the warning goes back as the mouse has it.
+    func setPowerOff(_ code: UInt8) throws {
+        guard model.features.contains(.autoPowerOff) else { return }
+        try queue.sync {
+            let warning = model.features.contains(.energyCarry) ? 0 : g(try command([0x12, 0x07]), 7)
+            _ = try command([0x51, 0x37, 0x00, 0x00, code, 0x00, warning])
+            try save()
+        }
+    }
+
+    /// On most models this also resets the sensor's calibration; there is no other way to set it.
+    func setLiftOff(_ value: Int) throws {
+        guard model.features.contains(.liftOff), (0...1).contains(value) else { return }
+        let v = UInt8(value)
+        let p: [UInt8] = model.features.contains(.liftOffShort) ? [0x51, 0x35, 0x00, 0x00, v]
+                                                                 : [0x51, 0x35, 0xFF, 0x00, 0xFF, v]
+        try queue.sync {
+            _ = try command(p)
+            try save()
+        }
+    }
+
+    func setDebounce(_ code: UInt8) throws {
+        guard model.features.contains(.debounce), (2...7).contains(code) else { return }
+        let sub: UInt8 = model.quirks.contains(.legacySensor) ? 0x03 : 0x05
+        try queue.sync {
+            _ = try command([0x51, 0x31, sub, 0x00, code])
+            try save()
+        }
+    }
+
+    private func writeBinding(_ b: MouseButton, _ code: UInt16) throws {
+        _ = try command([0x51, 0x21, 0x00, 0x00, UInt8(b.source & 0xFF), UInt8(b.source >> 8),
+                         UInt8(code & 0xFF), UInt8(code >> 8)])
+        if b.group == nil { UserDefaults.standard.set(Int(code), forKey: writeOnlyKey(b)) }
+    }
+
+    /// `index` into model.buttons.
+    func setBinding(_ index: Int, code: UInt16) throws {
+        guard model.buttons.indices.contains(index) else { return }
+        try queue.sync {
+            try writeBinding(model.buttons[index], code)
+            try save()
+        }
+    }
+
+    /// Every button back to its own function.
+    func resetBindings() throws {
+        try queue.sync {
+            for b in model.buttons { try writeBinding(b, b.source) }
             try save()
         }
     }
