@@ -41,7 +41,7 @@ Written, not yet run on hardware:
 Not done: TGP / PPT. DSTS only reports presence, not limits, so CLAUDE.md's rule
 ("no PPT/TGP writes without explicit limits from DSTS") can't be met as it stands.
 
-## Release   ← 0.1.0, github.com/FranciumOS-org/MHelper
+## Release   ← 0.3.0, github.com/FranciumOS-org/MHelper
 GPL-2.0. Testers' guide + log collector; the probe doubles as a "send us your
 report" tool for unknown models. Names: "for ASUS laptops", no ASUS logos.
 Refresh rate waits for the Rembrandt iGPU work (~/Developer/RembrandtGPU).

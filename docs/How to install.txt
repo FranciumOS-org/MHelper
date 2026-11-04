@@ -54,8 +54,8 @@ EXTRAS FOLDER
    - MHelperProbe.kext  lists what your laptop's firmware supports. Please
                         send its output with your model to the GitHub issues:
                             sudo Extras/load.sh probe
-   - install.sh         put the kext in your EFI (see step 1);
-     uninstall.sh       uninstall.sh switches it off again
+   - install.sh         put the kext in your EFI (see step 1)
+   - uninstall.sh       switch it off again
    - asussmc.sh         switch AsusSMC off/on in your EFI (see above)
    - load.sh/unload.sh  try the kext without putting it in your EFI
                         (needs unsigned kexts allowed; gone after a reboot):

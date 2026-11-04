@@ -12,7 +12,7 @@ The folder is still ~/Developer/AsusWMIControl.
 
 ## Machine
 
-ASUS TUF A15 FA507NU (Ryzen 7 7735HS, RTX 4050), macOS 15 hackintosh, OpenCore
+ASUS TUF A15 FA507NU (Ryzen 7 7735HS, RTX 4050), macOS 26 hackintosh, OpenCore
 DEBUG build, no GPU acceleration. AsusSMC 1.4.1 is loaded and owns ATKD
 (`IsKeyboardBacklightSupported = No`). Development and testing on the same machine.
 Same owner as ~/Developer/AirPort_RTW89 (see its CLAUDE.md for the EFI rules).

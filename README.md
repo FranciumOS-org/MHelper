@@ -16,6 +16,7 @@ Linux's `asus-wmi` driver and G-Helper on Windows. It works alongside AsusSMC.
 | Battery | Charge limit (60 / 80 / 100 %) |
 | Display & GPU | Panel overdrive; Eco mode (NVIDIA dGPU off) |
 | System | Fn lock, boot sound |
+| Look | Liquid Glass panel and buttons on macOS 26; the standard look before it |
 | ROG / TUF mice | DPI slots, polling rate, angle snapping, per-zone lighting, button bindings; battery, auto power-off, lift-off and debounce on models that have them (Mouse tab; no kext needed). 67 models from G-Helper's list, see below |
 
 The app only shows what your laptop's firmware reports, so it adapts to each model.
@@ -153,6 +154,8 @@ Command Line Tools are enough (no Xcode):
     make            # MHelper.kext, mhelper, MHelper.app in build/out
     make probe      # MHelperProbe.kext
     make release    # build/release/MHelper-<version>.dmg and .zip
+
+Liquid Glass needs the macOS 26 SDK; with an older one the app builds with the standard look.
 
 ## Not working yet
 
