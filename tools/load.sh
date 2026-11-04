@@ -16,9 +16,17 @@ if [ "${1:-}" = probe ]; then
 else
     name=MHelper; id=org.franciumos.mhelper.driver; tag=AsusWMIControl
 fi
-src="$(cd "$(dirname "$0")/.." && pwd)/build/out/$name.kext"
+here="$(cd "$(dirname "$0")" && pwd)"
+# The kext: a build, or in a release beside Extras/ (the probe is inside it)
+src=
+for d in "$here/../build/out" "$here/.." "$here"; do
+    if [ -f "$d/$name.kext/Contents/MacOS/$name" ]; then
+        src="$(cd "$d" && pwd)/$name.kext"
+        break
+    fi
+done
 stage=/private/var/tmp/MHelper.stage
-[ -n "$src" ] || { echo "$name.kext not found; in a checkout run: make" >&2; exit 1; }
+[ -n "$src" ] || { echo "$name.kext not found next to $here; in a checkout run: make" >&2; exit 1; }
 
 if kmutil showloaded 2>/dev/null | grep -q "$id"; then
     echo "$id is already loaded; run sudo tools/unload.sh first" >&2
