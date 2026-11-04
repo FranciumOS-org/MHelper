@@ -1,3 +1,5 @@
+![MHelper: G-Helper for macOS](docs/banner.png)
+
 # MHelper
 
 **G-Helper for macOS.** Keyboard backlight and RGB, performance modes, fan speeds,
