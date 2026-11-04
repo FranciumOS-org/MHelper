@@ -91,10 +91,10 @@ extension View {
 private struct PanelGlass: NSViewRepresentable {
     private static let inputs: [String: Double] = [
         "inputRefractionOpacity": 1,
-        "inputInnerRefractionAmount": -140,
-        "inputInnerRefractionHeight": 28,
-        "inputBlurRadius": 18,
-        "inputFaceColorMatrixWhite": 0.6,
+        // Strong but narrow: the bending stays in a thin band at the edges.
+        "inputInnerRefractionAmount": -200,
+        "inputInnerRefractionHeight": 16,
+        "inputBlurRadius": 12,
     ]
 
     final class GlassView: NSGlassEffectView {
