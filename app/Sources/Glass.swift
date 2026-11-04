@@ -5,11 +5,11 @@
 import SwiftUI
 
 extension View {
-    /// The panel: glass instead of the menu-bar window's own background.
+    /// The menu-bar panel: its whole window becomes see-through glass, controls on top.
     @ViewBuilder func glassWindow() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: .rect(cornerRadius: 16))
+            self.background(PanelGlass().ignoresSafeArea())
                 .containerBackground(.clear, for: .window)
         } else {
             self
@@ -77,6 +77,39 @@ extension View {
         #endif
     }
 }
+
+#if compiler(>=6.2)
+/// AppKit's glass, because it refracts what is behind the window; SwiftUI's
+/// .glassEffect only has the window's own content to work with. The window has
+/// to stop drawing a background of its own for that to show.
+@available(macOS 26.0, *)
+private struct PanelGlass: NSViewRepresentable {
+    final class GlassView: NSGlassEffectView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            hideEffectViews(in: window.contentView?.superview)
+        }
+
+        private func hideEffectViews(in view: NSView?) {
+            guard let view, view !== self else { return }
+            if view is NSVisualEffectView { view.isHidden = true }
+            view.subviews.forEach(hideEffectViews)
+        }
+    }
+
+    func makeNSView(context: Context) -> GlassView {
+        let view = GlassView()
+        view.style = .clear
+        view.cornerRadius = 16
+        return view
+    }
+
+    func updateNSView(_ view: GlassView, context: Context) {}
+}
+#endif
 
 /// Glass shapes close together in here blend, as a row of glass should.
 struct GlassRow<Content: View>: View {
