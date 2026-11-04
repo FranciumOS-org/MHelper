@@ -12,6 +12,7 @@ struct MHelperApp: App {
             PanelView()
                 .environmentObject(ctl)
                 .environmentObject(mouse)
+                .glassWindow()
         } label: {
             Image(systemName: (ctl.policy ?? .balanced).symbol)
         }
@@ -67,6 +68,7 @@ struct PanelView: View {
         }
         .padding(14)
         .frame(width: 300)
+        .glassButtons()
         .onAppear { ctl.startPolling() }
         .onDisappear { ctl.stopPolling() }
         .alert("Turn off the NVIDIA GPU?", isPresented: $confirmEco) {
@@ -100,7 +102,7 @@ struct PanelView: View {
     private var modeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             header("Performance")
-            HStack(spacing: 6) {
+            GlassRow {
                 ForEach(Policy.uiOrder) { p in
                     Button {
                         ctl.setPolicy(p)
@@ -111,10 +113,7 @@ struct PanelView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 40)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(ctl.policy == p ? .accentColor : nil)
-                    .background(ctl.policy == p ? Color.accentColor.opacity(0.18) : .clear,
-                                in: RoundedRectangle(cornerRadius: 6))
+                    .glassChoiceButton(selected: ctl.policy == p)
                 }
             }
         }
@@ -164,16 +163,12 @@ struct PanelView: View {
                     .foregroundStyle(.red)
             }
             if ctl.hasRGB {
-                HStack(spacing: 5) {
+                GlassRow(spacing: 5) {
                     ForEach(swatches.indices, id: \.self) { i in
-                        Circle()
-                            .fill(swatches[i])
-                            .frame(width: 18, height: 18)
-                            .overlay(Circle().stroke(.secondary.opacity(0.5), lineWidth: 0.5))
-                            .onTapGesture {
-                                ctl.color = swatches[i]
-                                ctl.sendColor()
-                            }
+                        ColorSwatch(color: swatches[i]) {
+                            ctl.color = swatches[i]
+                            ctl.sendColor()
+                        }
                     }
                     ColorPicker("", selection: Binding(
                         get: { ctl.color },

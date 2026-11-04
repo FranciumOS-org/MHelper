@@ -70,6 +70,7 @@ struct FanCurveSection: View {
                         if let curve { ctl.applyFanCurve(curve) }
                         load()
                     }
+                    .glassProminentButton()
                     .keyboardShortcut(.defaultAction)
                 }
                 .controlSize(.small)

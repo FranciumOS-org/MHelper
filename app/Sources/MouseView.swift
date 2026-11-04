@@ -21,7 +21,7 @@ struct MouseView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderless)
+                    .glassIconButton()
                     .help("Read the settings from the mouse again")
                 }
                 if let st = mouse.state {
@@ -54,7 +54,7 @@ struct MouseView: View {
     private func dpiSection(_ model: MouseModel, _ st: MouseState) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             header("DPI")
-            HStack(spacing: 6) {
+            GlassRow {
                 ForEach(0..<model.dpiSlots, id: \.self) { i in
                     VStack(spacing: 4) {
                         Button {
@@ -64,9 +64,7 @@ struct MouseView: View {
                                 .font(.caption.bold())
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .background(st.dpiSlot == i + 1 ? Color.accentColor.opacity(0.25) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                        .glassChoiceButton(selected: st.dpiSlot == i + 1)
                         .disabled(!model.canChangeSlot)
                         .help(model.canChangeSlot ? "Use this DPI slot" : "Switch slots with the button on the mouse")
                         TextField("", text: Binding(
@@ -220,16 +218,12 @@ struct MouseView: View {
                 }
             }
             if light.mode.usesColor {
-                HStack(spacing: 5) {
+                GlassRow(spacing: 5) {
                     ForEach(swatches.indices, id: \.self) { i in
-                        Circle()
-                            .fill(swatches[i])
-                            .frame(width: 18, height: 18)
-                            .overlay(Circle().stroke(.secondary.opacity(0.5), lineWidth: 0.5))
-                            .onTapGesture {
-                                mouse.color = swatches[i]
-                                mouse.sendColor()
-                            }
+                        ColorSwatch(color: swatches[i]) {
+                            mouse.color = swatches[i]
+                            mouse.sendColor()
+                        }
                     }
                 }
                 HStack(alignment: .center, spacing: 12) {
