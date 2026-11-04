@@ -24,7 +24,7 @@ extension View {
     @ViewBuilder func glassButtons() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.buttonStyle(.glass)
+            self.buttonStyle(PressGlassStyle())
         } else {
             self
         }
@@ -37,7 +37,7 @@ extension View {
     @ViewBuilder func glassProminentButton() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.buttonStyle(.glassProminent)
+            self.buttonStyle(PressGlassStyle(prominent: true))
         } else {
             self
         }
@@ -50,7 +50,7 @@ extension View {
     @ViewBuilder func glassChoiceButton(selected: Bool) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            if selected { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
+            self.buttonStyle(PressGlassStyle(prominent: selected))
         } else {
             plainChoiceButton(selected: selected)
         }
@@ -69,7 +69,7 @@ extension View {
     @ViewBuilder func glassIconButton() -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            self.buttonStyle(.glass).buttonBorderShape(.circle)
+            self.buttonStyle(PressGlassStyle(shape: AnyShape(.circle)))
         } else {
             self.buttonStyle(.borderless)
         }
@@ -80,6 +80,39 @@ extension View {
 }
 
 #if compiler(>=6.2)
+/// Glass that turns clear and swells while the mouse holds it, as a slider's knob
+/// does. Apple's own glass button only lightens a little when pressed.
+@available(macOS 26.0, *)
+private struct PressGlassStyle: ButtonStyle {
+    var prominent = false
+    var shape = AnyShape(.rect(cornerRadius: 8))
+
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let small = controlSize == .small || controlSize == .mini
+        return configuration.label
+            .padding(.horizontal, small ? 8 : 10)
+            .padding(.vertical, small ? 3 : 4)
+            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .contentShape(shape)
+            .glassEffect(glass(pressed: configuration.isPressed), in: shape)
+            .scaleEffect(configuration.isPressed ? 1.06 : 1)
+            .animation(.spring(duration: 0.25), value: configuration.isPressed)
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private func glass(pressed: Bool) -> Glass {
+        switch (prominent, pressed) {
+        case (false, false): .regular
+        case (false, true): .clear
+        case (true, false): .regular.tint(.accentColor)
+        case (true, true): .clear.tint(.accentColor.opacity(0.35))
+        }
+    }
+}
+
 /// AppKit's Clear glass, like a desktop widget's. It shows what is behind the
 /// window, which SwiftUI's .glassEffect can't.
 ///
