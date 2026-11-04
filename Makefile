@@ -90,10 +90,19 @@ $(BUILD_DIR)/out/mhelper: tools/mhelper.c include/asus_wmi_uc.h
 
 APP_SRCS   := $(wildcard app/Sources/*.swift)
 APP_BUNDLE := $(BUILD_DIR)/out/MHelper.app
-app: $(APP_SRCS) app/Info.plist include/asus_wmi_uc.h
+APP_ICON   := $(BUILD_DIR)/AppIcon.icns
+$(APP_ICON): tools/make_icon.swift
+	@mkdir -p $(dir $@)
+	@echo "  ICON AppIcon.icns"
+	@swift tools/make_icon.swift $(BUILD_DIR)/AppIcon.iconset
+	@iconutil -c icns -o $@ $(BUILD_DIR)/AppIcon.iconset
+	@rm -rf $(BUILD_DIR)/AppIcon.iconset
+
+app: $(APP_SRCS) $(APP_ICON) app/Info.plist include/asus_wmi_uc.h
 	@rm -rf $(APP_BUNDLE)
-	@mkdir -p $(APP_BUNDLE)/Contents/MacOS
+	@mkdir -p $(APP_BUNDLE)/Contents/MacOS $(APP_BUNDLE)/Contents/Resources
 	@cp app/Info.plist $(APP_BUNDLE)/Contents/Info.plist
+	@cp $(APP_ICON) $(APP_BUNDLE)/Contents/Resources/AppIcon.icns
 	@echo "  SWIFT MHelper.app"
 	@xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 -sdk $(SDK) \
 	    -import-objc-header include/asus_wmi_uc.h $(APP_SRCS) \
