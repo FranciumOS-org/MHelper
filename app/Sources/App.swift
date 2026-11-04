@@ -40,12 +40,15 @@ struct PanelView: View {
                 MouseView()
             } else if ctl.status == nil {
                 notLoaded
+                if ctl.hasRGB || ctl.hasBrightness { keyboardSection }
             } else {
                 if ctl.features.contains(.thermal) { modeSection }
-                if ctl.features.contains(.cpuFan) || ctl.features.contains(.gpuFan) { fanSection }
-                if ctl.features.contains(.kbdBacklight) || ctl.features.contains(.rgb) { keyboardSection }
+                if !ctl.features.intersection([.cpuFan, .gpuFan, .midFan]).isEmpty { fanSection }
+                if !ctl.features.intersection([.cpuFanCurve, .gpuFanCurve, .midFanCurve]).isEmpty { FanCurveSection() }
+                if ctl.hasBrightness || ctl.hasRGB { keyboardSection }
                 if ctl.features.contains(.chargeLimit) { batterySection }
                 if ctl.features.contains(.panelOD) || ctl.features.contains(.dgpu) { displaySection }
+                if ctl.features.contains(.fnLock) || ctl.features.contains(.bootSound) { systemSection }
             }
             if let err = ctl.lastError, ctl.status != nil, !(mouse.model != nil && tab == 1) {
                 Label(err, systemImage: "exclamationmark.triangle")
@@ -125,6 +128,9 @@ struct PanelView: View {
             if ctl.features.contains(.gpuFan) {
                 fanTile("GPU fan", ctl.status?.gpuFanRPM)
             }
+            if ctl.features.contains(.midFan) {
+                fanTile("Mid fan", ctl.status?.midFanRPM)
+            }
         }
     }
 
@@ -140,7 +146,7 @@ struct PanelView: View {
     private var keyboardSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             header("Keyboard")
-            if ctl.features.contains(.kbdBacklight) {
+            if ctl.hasBrightness {
                 Picker("Brightness", selection: Binding(
                     get: { ctl.kbdLevel ?? Int(ctl.status?.kbdLevel ?? 0) },
                     set: { ctl.setKbd($0) })) {
@@ -152,7 +158,12 @@ struct PanelView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            if ctl.features.contains(.rgb) {
+            if let error = ctl.auraError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if ctl.hasRGB {
                 HStack(spacing: 5) {
                     ForEach(swatches.indices, id: \.self) { i in
                         Circle()
@@ -213,9 +224,11 @@ struct PanelView: View {
                             .font(.caption)
                     }
                     Spacer()
-                    Button("Save to firmware") { ctl.saveColorToFirmware() }
-                        .controlSize(.small)
-                        .help("Keep this colour after reboot, also in Windows")
+                    if ctl.canSaveColor {
+                        Button("Save to firmware") { ctl.saveColorToFirmware() }
+                            .controlSize(.small)
+                            .help("Keep this colour after reboot, also in Windows")
+                    }
                 }
             }
         }
@@ -232,6 +245,22 @@ struct PanelView: View {
                 Text("100%").tag(100)
             }
             .pickerStyle(.segmented)
+        }
+    }
+
+    private var systemSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header("System")
+            if ctl.features.contains(.fnLock) {
+                Toggle("Fn lock", isOn: Binding(
+                    get: { ctl.status?.fnLock ?? ctl.fnLock ?? true },
+                    set: { ctl.setFnLock($0) }))
+            }
+            if ctl.features.contains(.bootSound) {
+                Toggle("Boot sound", isOn: Binding(
+                    get: { ctl.status?.bootSound ?? false },
+                    set: { ctl.setBootSound($0) }))
+            }
         }
     }
 

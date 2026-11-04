@@ -35,6 +35,12 @@ struct Features: OptionSet {
     static let panelOD      = Features(rawValue: UInt32(kAsusFeatPanelOD))
     static let dgpu         = Features(rawValue: UInt32(kAsusFeatDGPU))
     static let gpuMux       = Features(rawValue: UInt32(kAsusFeatGPUMux))
+    static let cpuFanCurve  = Features(rawValue: UInt32(kAsusFeatCPUFanCurve))
+    static let gpuFanCurve  = Features(rawValue: UInt32(kAsusFeatGPUFanCurve))
+    static let fnLock       = Features(rawValue: UInt32(kAsusFeatFnLock))
+    static let bootSound    = Features(rawValue: UInt32(kAsusFeatBootSound))
+    static let midFan       = Features(rawValue: UInt32(kAsusFeatMidFan))
+    static let midFanCurve  = Features(rawValue: UInt32(kAsusFeatMidFanCurve))
 }
 
 /// nil means unknown / unreadable (ASUS_UNKNOWN in the kext).
@@ -50,6 +56,12 @@ struct AsusStatus {
     var gpuMuxHybrid: Bool?
     var cpuFanRPM: UInt32?
     var gpuFanRPM: UInt32?
+    var midFanRPM: UInt32?
+    var rgbMode: UInt32?
+    var fnLock: Bool?
+    var bootSound: Bool?
+    /// Last level set through the kext, Fn keys included. kbdLevel is what the firmware reads back.
+    var kbdLevelSet: UInt32?
 
     init(_ i: AsusWMIInfo) {
         features = Features(rawValue: i.features)
@@ -61,6 +73,52 @@ struct AsusStatus {
         gpuMuxHybrid = known(i.gpuMux).map { $0 != 0 }
         cpuFanRPM = known(i.cpuFanRPM)
         gpuFanRPM = known(i.gpuFanRPM)
+        rgbMode = known(i.rgbMode)
+        // A version 1 kext has zeros in these fields, not ASUS_UNKNOWN.
+        if i.version >= 2 {
+            midFanRPM = known(i.midFanRPM)
+            fnLock = known(i.fnLock).map { $0 != 0 }
+            bootSound = known(i.bootSound).map { $0 != 0 }
+            kbdLevelSet = known(i.kbdLevelSet)
+        }
+    }
+}
+
+/// One fan's curve in one performance mode: eight points, °C and percent.
+struct FanCurve {
+    var fan: Int
+    var policy: Int
+    var enabled: Bool
+    var isDefault: Bool
+    var temps: [Int]
+    var percents: [Int]
+
+    fileprivate init(_ c: AsusFanCurve) {
+        fan = Int(c.fan)
+        policy = Int(c.policy)
+        enabled = c.enabled != 0
+        isDefault = c.isDefault != 0
+        temps = withUnsafeBytes(of: c.temps) { $0.map(Int.init) }
+        percents = withUnsafeBytes(of: c.percents) { $0.map(Int.init) }
+    }
+
+    init(fan: Int, policy: Int, enabled: Bool, temps: [Int], percents: [Int]) {
+        self.fan = fan
+        self.policy = policy
+        self.enabled = enabled
+        isDefault = false
+        self.temps = temps
+        self.percents = percents
+    }
+
+    fileprivate var raw: AsusFanCurve {
+        var c = AsusFanCurve()
+        c.fan = UInt32(fan)
+        c.policy = UInt32(policy)
+        c.enabled = enabled ? 1 : 0
+        withUnsafeMutableBytes(of: &c.temps) { $0.copyBytes(from: temps.map { UInt8(clamping: $0) }) }
+        withUnsafeMutableBytes(of: &c.percents) { $0.copyBytes(from: percents.map { UInt8(clamping: $0) }) }
+        return c
     }
 }
 
@@ -120,4 +178,25 @@ final class AsusClient {
     func setCharge(_ percent: Int) throws { try scalar(Int32(kAsusSelSetChargeLimit), [UInt64(percent)]) }
     func setPanelOD(_ on: Bool) throws { try scalar(Int32(kAsusSelSetPanelOD), [on ? 1 : 0]) }
     func setDGPUDisabled(_ off: Bool) throws { try scalar(Int32(kAsusSelSetDGPUDisabled), [off ? 1 : 0]) }
+    func setFnLock(_ on: Bool) throws { try scalar(Int32(kAsusSelSetFnLock), [on ? 1 : 0]) }
+    func setBootSound(_ on: Bool) throws { try scalar(Int32(kAsusSelSetBootSound), [on ? 1 : 0]) }
+
+    func fanCurve(fan: Int, policy: Int) throws -> FanCurve {
+        var input = FanCurve(fan: fan, policy: policy, enabled: false, temps: [], percents: []).raw
+        var output = AsusFanCurve()
+        var size = MemoryLayout<AsusFanCurve>.size
+        try run {
+            IOConnectCallStructMethod(conn, UInt32(kAsusSelGetFanCurve), &input,
+                                      MemoryLayout<AsusFanCurve>.size, &output, &size)
+        }
+        return FanCurve(output)
+    }
+
+    func setFanCurve(_ curve: FanCurve) throws {
+        var input = curve.raw
+        try run {
+            IOConnectCallStructMethod(conn, UInt32(kAsusSelSetFanCurve), &input,
+                                      MemoryLayout<AsusFanCurve>.size, nil, nil)
+        }
+    }
 }
