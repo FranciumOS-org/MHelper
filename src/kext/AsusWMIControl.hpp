@@ -41,6 +41,7 @@ class AsusWMIControl : public IOService {
 	UInt32 thermalPolicy = ASUS_UNKNOWN;
 	UInt32 chargeLimit = ASUS_UNKNOWN;
 	UInt32 rgb[5] = { ASUS_UNKNOWN, 0, 0, 0, 0 };  /* mode r g b speed(0-2) */
+	UInt32 fnLock = ASUS_UNKNOWN;
 
 	/* Custom fan curves, per fan and per performance mode (TUF order 0-2) */
 	struct Curve {
@@ -49,7 +50,7 @@ class AsusWMIControl : public IOService {
 		UInt8 temps[ASUS_FAN_CURVE_POINTS];
 		UInt8 percents[ASUS_FAN_CURVE_POINTS];
 	};
-	Curve curves[2][3] = {};
+	Curve curves[3][3] = {};
 
 	/* Hotkeys: counted in message() (ACPI notify context), handled on the work loop */
 	volatile SInt32 pendingKbd = 0;          /* brightness steps */
@@ -60,6 +61,8 @@ class AsusWMIControl : public IOService {
 	UInt32 kbdLastOn = 3;           /* level to come back to after a toggle */
 	volatile SInt32 pendingAura = 0;
 	volatile SInt32 pendingSleep = 0;
+	volatile SInt32 pendingTouchpad = 0;
+	volatile SInt32 pendingFnLock = 0;
 	bool warnedAsusSMC = false;
 
 	/* Fn keys that become media keys, and the touchpad switch (AsusSMC's job before) */
@@ -87,6 +90,7 @@ class AsusWMIControl : public IOService {
 	IOReturn setThermalLocked(UInt32 policy);
 	IOReturn setChargeLocked(UInt32 percent);
 	IOReturn setKbdLocked(UInt32 level);
+	IOReturn setFnLockLocked(UInt32 on);
 	UInt32 kbdLevelLocked();
 	bool curveDev(UInt32 fan, UInt32 *dev);
 	IOReturn writeCurveLocked(UInt32 fan, const Curve &c);
@@ -122,6 +126,8 @@ public:
 	IOReturn setChargeLimit(UInt32 percent);
 	IOReturn setPanelOD(UInt32 on);
 	IOReturn setDGPUDisabled(UInt32 disable);
+	IOReturn setFnLock(UInt32 on);
+	IOReturn setBootSound(UInt32 on);
 	IOReturn getFanCurve(AsusFanCurve *c);
 	IOReturn setFanCurve(const AsusFanCurve *c);
 };
@@ -141,6 +147,8 @@ class AsusWMIUserClient : public IOUserClient {
 	static IOReturn sSetDGPU(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sGetFanCurve(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sSetFanCurve(OSObject *, void *, IOExternalMethodArguments *);
+	static IOReturn sSetFnLock(OSObject *, void *, IOExternalMethodArguments *);
+	static IOReturn sSetBootSound(OSObject *, void *, IOExternalMethodArguments *);
 	static const IOExternalMethodDispatch sMethods[kAsusSelCount];
 
 public:

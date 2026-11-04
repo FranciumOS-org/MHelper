@@ -22,6 +22,8 @@ enum {
 	kAsusSelSetDGPUDisabled,    /* in: 0/1 (Eco) */
 	kAsusSelGetFanCurve,        /* in: fan, policy; out: struct AsusFanCurve */
 	kAsusSelSetFanCurve,        /* in: struct AsusFanCurve */
+	kAsusSelSetFnLock,          /* in: 0/1 */
+	kAsusSelSetBootSound,       /* in: 0/1 */
 	kAsusSelCount
 };
 
@@ -40,9 +42,13 @@ enum {
 	kAsusFeatGPUMux       = 1u << 10,
 	kAsusFeatCPUFanCurve  = 1u << 11,
 	kAsusFeatGPUFanCurve  = 1u << 12,
+	kAsusFeatFnLock       = 1u << 13,
+	kAsusFeatBootSound    = 1u << 14,
+	kAsusFeatMidFan       = 1u << 15,
+	kAsusFeatMidFanCurve  = 1u << 16,
 };
 
-enum { kAsusFanCPU = 0, kAsusFanGPU = 1 };
+enum { kAsusFanCPU = 0, kAsusFanGPU = 1, kAsusFanMid = 2 };
 #define ASUS_FAN_CURVE_POINTS 8
 
 /*
@@ -51,10 +57,10 @@ enum { kAsusFanCPU = 0, kAsusFanGPU = 1 };
  * are kept per mode by the kext and applied whenever that mode is set.
  */
 struct AsusFanCurve {
-	uint32_t fan;               /* kAsusFanCPU / kAsusFanGPU */
+	uint32_t fan;               /* kAsusFan* */
 	uint32_t policy;            /* ASUS_POLICY_* the curve belongs to */
 	uint32_t enabled;           /* 1 = custom curve in use for that mode */
-	uint32_t isDefault;         /* out: 1 = firmware default (no custom curve stored) */
+	uint32_t isDefault;         /* out: 1 = firmware default (no custom curve in use) */
 	uint8_t  temps[ASUS_FAN_CURVE_POINTS];
 	uint8_t  percents[ASUS_FAN_CURVE_POINTS];
 };
@@ -69,7 +75,7 @@ enum {
 #define ASUS_UNKNOWN 0xFFFFFFFFu   /* value not readable / not set yet */
 
 struct AsusWMIInfo {
-	uint32_t version;           /* 1 */
+	uint32_t version;           /* 2; version 1 kexts have zeros from fnLock on */
 	uint32_t features;
 	uint32_t kbdLevel;          /* 0-3, or ASUS_UNKNOWN */
 	uint32_t thermalPolicy;     /* last set by us, or ASUS_UNKNOWN */
@@ -83,7 +89,11 @@ struct AsusWMIInfo {
 	uint32_t rgbMode, rgbR, rgbG, rgbB, rgbSpeed;
 	uint32_t lastEvent;         /* last ATKD notification (hotkeys), ASUS_UNKNOWN if none */
 	uint32_t eventCount;        /* notifications since load */
-	uint32_t reserved[6];
+	uint32_t fnLock;            /* last set by us or the Fn key, or ASUS_UNKNOWN */
+	uint32_t bootSound;         /* 0/1/ASUS_UNKNOWN */
+	uint32_t midFanRPM;
+	uint32_t kbdLevelSet;       /* last set by us or the Fn keys, or ASUS_UNKNOWN */
+	uint32_t reserved[2];
 };
 
 #endif /* ASUS_WMI_UC_H */

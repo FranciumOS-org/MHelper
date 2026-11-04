@@ -12,9 +12,11 @@
  *   mhelper charge <20-100>
  *   mhelper overdrive <0|1>
  *   mhelper eco <0|1>                 1 = dGPU off
- *   mhelper curve <cpu|gpu> [silent|balanced|turbo]            show a fan curve
- *   mhelper curve <cpu|gpu> <mode> set <t:p>,<t:p>,... (8 points, °C:%)
- *   mhelper curve <cpu|gpu> <mode> off                         back to the firmware's curve
+ *   mhelper fnlock <0|1>
+ *   mhelper bootsound <0|1>
+ *   mhelper curve <cpu|gpu|mid> [silent|balanced|turbo]        show a fan curve
+ *   mhelper curve <cpu|gpu|mid> <mode> set <t:p>,<t:p>,... (8 points, °C:%)
+ *   mhelper curve <cpu|gpu|mid> <mode> off                     back to the firmware's curve
  */
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>
@@ -88,9 +90,12 @@ static int status(void)
 		                                                       : "not set since load");
 	if (f & kAsusFeatCPUFan) val("CPU fan", info.cpuFanRPM, " rpm");
 	if (f & kAsusFeatGPUFan) val("GPU fan", info.gpuFanRPM, " rpm");
+	if (f & kAsusFeatMidFan) val("mid fan", info.midFanRPM, " rpm");
 	if (f & kAsusFeatChargeLimit) val("charge limit", info.chargeLimit, "%");
 	if (f & kAsusFeatPanelOD) val("panel overdrive", info.panelOD, "");
 	if (f & kAsusFeatDGPU) val("dGPU disabled", info.dgpuDisabled, "");
+	if (f & kAsusFeatFnLock) val("Fn lock", info.fnLock, "");
+	if (f & kAsusFeatBootSound) val("boot sound", info.bootSound, "");
 	if (info.lastEvent != ASUS_UNKNOWN)
 		printf("  %-18s 0x%02x (%u since load)\n", "last hotkey", info.lastEvent, info.eventCount);
 	if (f & kAsusFeatGPUMux)
@@ -110,8 +115,9 @@ static int policy_arg(const char *s, uint32_t *p)
 static void print_curve(const struct AsusFanCurve *c)
 {
 	static const char *names[] = { "balanced", "turbo", "silent" };
-	printf("%s fan, %s: %s\n", c->fan ? "GPU" : "CPU", names[c->policy],
-	       c->isDefault ? "firmware default" : c->enabled ? "custom (on)" : "custom (off)");
+	static const char *fans[] = { "CPU", "GPU", "mid" };
+	printf("%s fan, %s: %s\n", fans[c->fan], names[c->policy],
+	       c->isDefault ? "firmware default" : "custom");
 	printf("  temp  ");
 	for (int i = 0; i < ASUS_FAN_CURVE_POINTS; i++) printf(" %4u°", c->temps[i]);
 	printf("\n  fan   ");
@@ -122,9 +128,12 @@ static void print_curve(const struct AsusFanCurve *c)
 static int curve_cmd(int argc, char **argv)
 {
 	struct AsusFanCurve c = { 0 };
-	if (argc < 3 || (strcmp(argv[2], "cpu") && strcmp(argv[2], "gpu")))
+	if (argc < 3)
 		return -1;
-	c.fan = !strcmp(argv[2], "gpu") ? kAsusFanGPU : kAsusFanCPU;
+	if (!strcmp(argv[2], "cpu"))      c.fan = kAsusFanCPU;
+	else if (!strcmp(argv[2], "gpu")) c.fan = kAsusFanGPU;
+	else if (!strcmp(argv[2], "mid")) c.fan = kAsusFanMid;
+	else return -1;
 	c.policy = ASUS_POLICY_BALANCED;
 	if (argc >= 4 && policy_arg(argv[3], &c.policy))
 		return -1;
@@ -189,7 +198,8 @@ static int usage(void)
 	        "usage: mhelper [kbd 0-3 | color rrggbb [static|breathe|cycle|strobe] [0-2] [--save] |\n"
 	        "                lights boot awake sleep keyboard [--save] |\n"
 	        "                mode silent|balanced|turbo | charge 20-100 | overdrive 0|1 | eco 0|1 |\n"
-	        "                curve cpu|gpu [mode] [set t:p,... | off]]\n");
+	        "                fnlock 0|1 | bootsound 0|1 |\n"
+	        "                curve cpu|gpu|mid [mode] [set t:p,... | off]]\n");
 	return 2;
 }
 
@@ -247,6 +257,14 @@ int main(int argc, char **argv)
 	if (!strcmp(cmd, "overdrive") && argc >= 3) {
 		in[0] = strtoul(argv[2], NULL, 0);
 		return scalar(kAsusSelSetPanelOD, in, 1);
+	}
+	if (!strcmp(cmd, "fnlock") && argc >= 3) {
+		in[0] = strtoul(argv[2], NULL, 0);
+		return scalar(kAsusSelSetFnLock, in, 1);
+	}
+	if (!strcmp(cmd, "bootsound") && argc >= 3) {
+		in[0] = strtoul(argv[2], NULL, 0);
+		return scalar(kAsusSelSetBootSound, in, 1);
 	}
 	if (!strcmp(cmd, "curve")) {
 		int r = curve_cmd(argc, argv);

@@ -19,6 +19,7 @@
 #define LOG(fmt, ...) IOLog("AsusWMIControl: " fmt "\n", ##__VA_ARGS__)
 
 #define ASUS_WMI_DSTS_UNKNOWN_BIT 0x00000002
+#define ASUS_WMI_FNLOCK_BIOS_DISABLED 0x00000001
 
 /* VoodooI2C / VoodooPS2 touchpad switch (the messages AsusSMC sends them) */
 #define kDeliverNotifications   "RM,deliverNotifications"
@@ -196,6 +197,8 @@ void AsusWMIControl::detect()
 		features |= kAsusFeatCPUFan;
 	if (present(ASUS_WMI_DEVID_GPU_FAN_CTRL))
 		features |= kAsusFeatGPUFan;
+	if (present(ASUS_WMI_DEVID_MID_FAN_CTRL))
+		features |= kAsusFeatMidFan;
 	if (present(ASUS_WMI_DEVID_RSOC))
 		features |= kAsusFeatChargeLimit;
 	if (present(ASUS_WMI_DEVID_PANEL_OD))
@@ -208,12 +211,21 @@ void AsusWMIControl::detect()
 		muxDev = ASUS_WMI_DEVID_GPU_MUX_VIVO;
 	if (muxDev)
 		features |= kAsusFeatGPUMux;
+	if (present(ASUS_WMI_DEVID_BOOT_SOUND))
+		features |= kAsusFeatBootSound;
+	/* Linux asus_wmi_has_fnlock_key: here bit 0 means the BIOS has it switched off */
+	UInt32 fn;
+	if (call(dstsId, ASUS_WMI_DEVID_FNLOCK, 0, 0, &fn) && fn != ~0U &&
+	    (fn & ASUS_WMI_DSTS_PRESENCE_BIT) && !(fn & ASUS_WMI_FNLOCK_BIOS_DISABLED))
+		features |= kAsusFeatFnLock;
 	/* Curve IDs answer with the curve (16 bytes), not status bits */
 	UInt8 buf[32];
 	if (callBuf(dstsId, ASUS_WMI_DEVID_CPU_FAN_CURVE, 0, buf, sizeof(buf)) >= 16)
 		features |= kAsusFeatCPUFanCurve;
 	if (callBuf(dstsId, ASUS_WMI_DEVID_GPU_FAN_CURVE, 0, buf, sizeof(buf)) >= 16)
 		features |= kAsusFeatGPUFanCurve;
+	if (callBuf(dstsId, ASUS_WMI_DEVID_MID_FAN_CURVE, 0, buf, sizeof(buf)) >= 16)
+		features |= kAsusFeatMidFanCurve;
 	IOLockUnlock(lock);
 }
 
@@ -327,10 +339,10 @@ void AsusWMIControl::wakeTimerFired(OSObject *owner, IOTimerEventSource *)
 }
 
 /*
- * ATKD notifications (Fn keys). We only look at the notification value and
- * never call _WED: AsusSMC already does, and on ASUS firmware _WED takes the
- * event off a queue, so a second call would steal its keys. Codes from Linux
- * asus-wmi NOTIFY_*. The work is done on the work loop, not in notify context.
+ * ATKD notifications (Fn keys). Codes from Linux asus-wmi NOTIFY_*. Notification
+ * 0xFF means the code is in the firmware's queue (_WED); while AsusSMC is loaded
+ * we leave it there, since a second reader would steal its keys. Firmware calls
+ * are done on the work loop, not in notify context.
  */
 IOReturn AsusWMIControl::message(UInt32 type, IOService *provider, void *argument)
 {
@@ -401,7 +413,8 @@ bool AsusWMIControl::handleKey(UInt32 code)
 	case 0x99: OSIncrementAtomic(&pendingModeCycle); timer = true; break; /* fan boost key */
 	case 0xB3: OSIncrementAtomic(&pendingAura); timer = true; break;      /* Fn+F4 Aura */
 	case 0x5E: OSIncrementAtomic(&pendingSleep); timer = true; break;     /* sleep */
-	case 0x6B: toggleTouchpad(); return true;                             /* touchpad on/off */
+	case 0x6B: OSIncrementAtomic(&pendingTouchpad); timer = true; break;  /* touchpad on/off */
+	case 0x4E: OSIncrementAtomic(&pendingFnLock); timer = true; break;    /* Fn+Esc */
 	case 0x30: media = kCsmrVolumeUp; break;
 	case 0x31: media = kCsmrVolumeDown; break;
 	case 0x32: media = kCsmrMute; break;
@@ -472,6 +485,8 @@ void AsusWMIControl::handleHotkeys()
 	SInt32 cycle = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingModeCycle);
 	SInt32 aura = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingAura);
 	SInt32 sleep = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingSleep);
+	SInt32 touchpad = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingTouchpad);
+	SInt32 fnKey = (SInt32)OSBitAndAtomic(0, (volatile UInt32 *)&pendingFnLock);
 	IOLockLock(lock);
 
 	if ((kbd || toggle) && (features & kAsusFeatKbdBacklight)) {
@@ -510,7 +525,15 @@ void AsusWMIControl::handleHotkeys()
 			rgb[0] = modes[i]; rgb[1] = r; rgb[2] = g; rgb[3] = b; rgb[4] = speed;
 		}
 	}
+	if ((fnKey & 1) && (features & kAsusFeatFnLock)) {
+		/* The firmware can't tell us the state; never set counts as locked, Linux's default */
+		UInt32 on = fnLock == 0;
+		if (setFnLockLocked(on) == kIOReturnSuccess)
+			fnLock = on;
+	}
 	IOLockUnlock(lock);
+	if (touchpad & 1)
+		toggleTouchpad();
 	if (sleep)
 		getPMRootDomain()->receivePowerNotification(kIOPMSleepNow);
 }
@@ -542,6 +565,8 @@ void AsusWMIControl::reapply()
 		setPolicyLocked(thermalPolicy);
 	if (chargeLimit != ASUS_UNKNOWN)
 		setChargeLocked(chargeLimit);
+	if (fnLock != ASUS_UNKNOWN)
+		setFnLockLocked(fnLock);
 	IOLockUnlock(lock);
 	LOG("settings reapplied after wake");
 }
@@ -553,7 +578,7 @@ void AsusWMIControl::reapply()
 void AsusWMIControl::getInfo(AsusWMIInfo *info)
 {
 	bzero(info, sizeof(*info));
-	info->version = 1;
+	info->version = 2;
 	IOLockLock(lock);
 	info->features = features;
 
@@ -577,6 +602,11 @@ void AsusWMIControl::getInfo(AsusWMIInfo *info)
 	info->rgbSpeed = rgb[4];
 	info->lastEvent = lastEvent;
 	info->eventCount = eventCount;
+	info->fnLock = fnLock;
+	info->bootSound = (features & kAsusFeatBootSound) && (s = status(ASUS_WMI_DEVID_BOOT_SOUND)) >= 0
+	                  ? (UInt32)s : ASUS_UNKNOWN;
+	info->midFanRPM = (features & kAsusFeatMidFan) ? fanRPM(ASUS_WMI_DEVID_MID_FAN_CTRL) : ASUS_UNKNOWN;
+	info->kbdLevelSet = kbdLevel;
 	IOLockUnlock(lock);
 }
 
@@ -739,6 +769,41 @@ IOReturn AsusWMIControl::setPanelOD(UInt32 on)
 	return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
+IOReturn AsusWMIControl::setFnLockLocked(UInt32 on)
+{
+	/* Linux asus_wmi_fnlock_update ignores the result code too */
+	return call(ASUS_WMI_METHODID_DEVS, ASUS_WMI_DEVID_FNLOCK, on, 0, nullptr)
+	       ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn AsusWMIControl::setFnLock(UInt32 on)
+{
+	if (!(features & kAsusFeatFnLock))
+		return kIOReturnUnsupported;
+	if (on > 1)
+		return kIOReturnBadArgument;
+	IOLockLock(lock);
+	IOReturn rc = setFnLockLocked(on);
+	if (rc == kIOReturnSuccess)
+		fnLock = on;
+	IOLockUnlock(lock);
+	return rc;
+}
+
+/* Linux boot_sound_store */
+IOReturn AsusWMIControl::setBootSound(UInt32 on)
+{
+	if (!(features & kAsusFeatBootSound))
+		return kIOReturnUnsupported;
+	if (on > 1)
+		return kIOReturnBadArgument;
+	UInt32 ret;
+	IOLockLock(lock);
+	bool ok = call(ASUS_WMI_METHODID_DEVS, ASUS_WMI_DEVID_BOOT_SOUND, on, 0, &ret) && ret <= 1;
+	IOLockUnlock(lock);
+	return ok ? kIOReturnSuccess : kIOReturnIOError;
+}
+
 /* Linux dgpu_disable_store: never disable the dGPU while the MUX is in dGPU mode. */
 IOReturn AsusWMIControl::setDGPUDisabled(UInt32 disable)
 {
@@ -780,6 +845,10 @@ bool AsusWMIControl::curveDev(UInt32 fan, UInt32 *dev)
 		*dev = ASUS_WMI_DEVID_GPU_FAN_CURVE;
 		return true;
 	}
+	if (fan == kAsusFanMid && (features & kAsusFeatMidFanCurve)) {
+		*dev = ASUS_WMI_DEVID_MID_FAN_CURVE;
+		return true;
+	}
 	return false;
 }
 
@@ -812,10 +881,10 @@ void AsusWMIControl::applyCurvesLocked(UInt32 policy)
 {
 	if (policy > ASUS_POLICY_SILENT)
 		return;
-	for (UInt32 fan = 0; fan < 2; fan++) {
+	for (UInt32 fan = 0; fan < 3; fan++) {
 		const Curve &c = curves[fan][policy];
 		if (c.stored && c.enabled && writeCurveLocked(fan, c) != kIOReturnSuccess)
-			LOG("could not apply the %s fan curve", fan ? "GPU" : "CPU");
+			LOG("could not apply fan curve %u", fan);
 	}
 }
 
@@ -828,7 +897,7 @@ IOReturn AsusWMIControl::getFanCurve(AsusFanCurve *out)
 	IOReturn rc = kIOReturnSuccess;
 	if (!curveDev(fan, &dev)) {
 		rc = kIOReturnUnsupported;
-	} else if (curves[fan][policy].stored) {
+	} else if (curves[fan][policy].stored && curves[fan][policy].enabled) {
 		const Curve &c = curves[fan][policy];
 		memcpy(out->temps, c.temps, sizeof(out->temps));
 		memcpy(out->percents, c.percents, sizeof(out->percents));
@@ -883,7 +952,6 @@ IOReturn AsusWMIControl::setFanCurve(const AsusFanCurve *in)
 	}
 	IOLockUnlock(lock);
 	if (rc == kIOReturnSuccess)
-		LOG("%s fan curve for mode %u %s", in->fan ? "GPU" : "CPU", in->policy,
-		    in->enabled ? "set" : "off");
+		LOG("fan curve %u for mode %u %s", in->fan, in->policy, in->enabled ? "set" : "off");
 	return rc;
 }

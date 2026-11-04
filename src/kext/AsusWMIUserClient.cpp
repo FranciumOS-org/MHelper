@@ -20,6 +20,8 @@ const IOExternalMethodDispatch AsusWMIUserClient::sMethods[kAsusSelCount] = {
 	{ sSetDGPU,       1, 0, 0, 0 },
 	{ sGetFanCurve,   0, sizeof(AsusFanCurve), 0, sizeof(AsusFanCurve) },
 	{ sSetFanCurve,   0, sizeof(AsusFanCurve), 0, 0 },
+	{ sSetFnLock,     1, 0, 0, 0 },
+	{ sSetBootSound,  1, 0, 0, 0 },
 };
 
 bool AsusWMIUserClient::start(IOService *provider)
@@ -83,6 +85,16 @@ IOReturn AsusWMIUserClient::sSetPanelOD(OSObject *t, void *, IOExternalMethodArg
 IOReturn AsusWMIUserClient::sSetDGPU(OSObject *t, void *, IOExternalMethodArguments *args)
 {
 	return OWNER(t)->setDGPUDisabled(IN(0));
+}
+
+IOReturn AsusWMIUserClient::sSetFnLock(OSObject *t, void *, IOExternalMethodArguments *args)
+{
+	return OWNER(t)->setFnLock(IN(0));
+}
+
+IOReturn AsusWMIUserClient::sSetBootSound(OSObject *t, void *, IOExternalMethodArguments *args)
+{
+	return OWNER(t)->setBootSound(IN(0));
 }
 
 IOReturn AsusWMIUserClient::sGetFanCurve(OSObject *t, void *, IOExternalMethodArguments *args)
