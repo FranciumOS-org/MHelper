@@ -82,16 +82,71 @@ extension View {
 #if compiler(>=6.2)
 /// AppKit's Clear glass, like a desktop widget's. It shows what is behind the
 /// window, which SwiftUI's .glassEffect can't.
+///
+/// The glass filter can bend the light at its edges, but AppKit leaves that nearly
+/// off and offers no setting for it, so the filter's inputs are set directly. These
+/// names are Apple's private ones: each is checked first, and on a macOS without
+/// them the panel is simply plain glass.
 @available(macOS 26.0, *)
 private struct PanelGlass: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSGlassEffectView {
-        let view = NSGlassEffectView()
+    private static let inputs: [String: Double] = [
+        "inputRefractionOpacity": 1,
+        "inputInnerRefractionAmount": -140,
+        "inputInnerRefractionHeight": 28,
+        "inputBlurRadius": 18,
+        "inputFaceColorMatrixWhite": 0.6,
+    ]
+
+    final class GlassView: NSGlassEffectView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            tune()
+        }
+
+        override func layout() {
+            super.layout()
+            tune()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            tune()
+        }
+
+        /// SwiftUI moves the glass into a shared layer higher up, so this starts at the
+        /// window. Only the full-size glass: the buttons have some of their own.
+        private func tune() {
+            guard let window, let root = window.contentView?.superview?.layer else { return }
+            tune(root, windowSize: window.frame.size)
+            // The layer may not exist yet during layout.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, let root = window.contentView?.superview?.layer else { return }
+                self.tune(root, windowSize: window.frame.size)
+            }
+        }
+
+        private func tune(_ layer: CALayer, windowSize: CGSize) {
+            let filters = (layer.filters as? [NSObject]) ?? []
+            if layer.bounds.width >= windowSize.width - 2, layer.bounds.height >= windowSize.height - 2,
+               let filter = filters.first(where: { $0.value(forKey: "name") as? String == "glassBackground" }) {
+                let known = filter.perform(Selector(("inputKeys")))?.takeUnretainedValue() as? [String] ?? []
+                for (key, value) in PanelGlass.inputs where known.contains(key) {
+                    let path = "filters.glassBackground.\(key)"
+                    if layer.value(forKeyPath: path) as? Double != value { layer.setValue(value, forKeyPath: path) }
+                }
+            }
+            layer.sublayers?.forEach { tune($0, windowSize: windowSize) }
+        }
+    }
+
+    func makeNSView(context: Context) -> GlassView {
+        let view = GlassView()
         view.style = .clear
         view.cornerRadius = 16
         return view
     }
 
-    func updateNSView(_ view: NSGlassEffectView, context: Context) {}
+    func updateNSView(_ view: GlassView, context: Context) {}
 }
 #endif
 

@@ -36,7 +36,7 @@ final class StatusPanelController: NSObject, NSApplicationDelegate {
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false     // it draws a dark line around the glass
         panel.level = .statusBar
         panel.isMovable = false
         panel.hidesOnDeactivate = false
@@ -49,10 +49,7 @@ final class StatusPanelController: NSObject, NSApplicationDelegate {
         // The panel grows with its content (tabs, fan curves): keep it under the icon.
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: panel,
                                                queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                self?.place()
-                self?.panel.invalidateShadow()
-            }
+            Task { @MainActor in self?.place() }
         }
     }
 
