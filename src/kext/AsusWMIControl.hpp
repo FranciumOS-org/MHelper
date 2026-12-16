@@ -42,6 +42,7 @@ class AsusWMIControl : public IOService {
 	UInt32 chargeLimit = ASUS_UNKNOWN;
 	UInt32 rgb[5] = { ASUS_UNKNOWN, 0, 0, 0, 0 };  /* mode r g b speed(0-2) */
 	UInt32 fnLock = ASUS_UNKNOWN;
+	UInt32 optimalBrightness = ASUS_UNKNOWN;
 
 	/* Custom fan curves, per fan and per performance mode (TUF order 0-2) */
 	struct Curve {
@@ -91,6 +92,7 @@ class AsusWMIControl : public IOService {
 	IOReturn setChargeLocked(UInt32 percent);
 	IOReturn setKbdLocked(UInt32 level);
 	IOReturn setFnLockLocked(UInt32 on);
+	IOReturn setOptimalBrightnessLocked(UInt32 on);
 	UInt32 kbdLevelLocked();
 	bool curveDev(UInt32 fan, UInt32 *dev);
 	IOReturn writeCurveLocked(UInt32 fan, const Curve &c);
@@ -128,6 +130,7 @@ public:
 	IOReturn setDGPUDisabled(UInt32 disable);
 	IOReturn setFnLock(UInt32 on);
 	IOReturn setBootSound(UInt32 on);
+	IOReturn setOptimalBrightness(UInt32 on);
 	IOReturn getFanCurve(AsusFanCurve *c);
 	IOReturn setFanCurve(const AsusFanCurve *c);
 };
@@ -149,6 +152,7 @@ class AsusWMIUserClient : public IOUserClient {
 	static IOReturn sSetFanCurve(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sSetFnLock(OSObject *, void *, IOExternalMethodArguments *);
 	static IOReturn sSetBootSound(OSObject *, void *, IOExternalMethodArguments *);
+	static IOReturn sSetOptimalBrightness(OSObject *, void *, IOExternalMethodArguments *);
 	static const IOExternalMethodDispatch sMethods[kAsusSelCount];
 
 public:

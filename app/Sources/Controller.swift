@@ -64,6 +64,7 @@ final class Controller: ObservableObject {
     @Published var chargeLimit: Int? { didSet { save("chargeLimit", chargeLimit) } }
     @Published var lightsWhenAsleep = true { didSet { defaults.set(lightsWhenAsleep, forKey: "lightsWhenAsleep") } }
     @Published var fnLock: Bool? { didSet { save("fnLock", fnLock.map { $0 ? 1 : 0 }) } }
+    @Published var optimalBrightness: Bool? { didSet { save("optimalBrightness", optimalBrightness.map { $0 ? 1 : 0 }) } }
 
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
         didSet {
@@ -86,6 +87,7 @@ final class Controller: ObservableObject {
         lightsWhenAsleep = (defaults.object(forKey: "lightsWhenAsleep") as? Bool) ?? true
         if let hex = defaults.string(forKey: "color"), let c = Color(hex: hex) { color = c }
         fnLock = (defaults.object(forKey: "fnLock") as? Int).map { $0 != 0 }
+        optimalBrightness = (defaults.object(forKey: "optimalBrightness") as? Int).map { $0 != 0 }
         aura.onResult = { [weak self] error in self?.auraError = error }
         auraAvailable = aura.available
         refresh()
@@ -157,6 +159,7 @@ final class Controller: ObservableObject {
         if colorChosen && features.contains(.rgb) { sendColor() }
         if let c = chargeLimit, features.contains(.chargeLimit) { attempt { try client.setCharge(c) } }
         if let on = fnLock, features.contains(.fnLock) { attempt { try client.setFnLock(on) } }
+        if let on = optimalBrightness, features.contains(.optimalBrightness) { attempt { try client.setOptimalBrightness(on) } }
         applied = true
         refresh()
     }
@@ -231,6 +234,12 @@ final class Controller: ObservableObject {
     func setFnLock(_ on: Bool) {
         attempt { try client.setFnLock(on) }
         if lastError == nil { fnLock = on }
+        refresh()
+    }
+
+    func setOptimalBrightness(_ on: Bool) {
+        attempt { try client.setOptimalBrightness(on) }
+        if lastError == nil { optimalBrightness = on }
         refresh()
     }
 

@@ -22,6 +22,7 @@ const IOExternalMethodDispatch AsusWMIUserClient::sMethods[kAsusSelCount] = {
 	{ sSetFanCurve,   0, sizeof(AsusFanCurve), 0, 0 },
 	{ sSetFnLock,     1, 0, 0, 0 },
 	{ sSetBootSound,  1, 0, 0, 0 },
+	{ sSetOptimalBrightness, 1, 0, 0, 0 },
 };
 
 bool AsusWMIUserClient::start(IOService *provider)
@@ -95,6 +96,11 @@ IOReturn AsusWMIUserClient::sSetFnLock(OSObject *t, void *, IOExternalMethodArgu
 IOReturn AsusWMIUserClient::sSetBootSound(OSObject *t, void *, IOExternalMethodArguments *args)
 {
 	return OWNER(t)->setBootSound(IN(0));
+}
+
+IOReturn AsusWMIUserClient::sSetOptimalBrightness(OSObject *t, void *, IOExternalMethodArguments *args)
+{
+	return OWNER(t)->setOptimalBrightness(IN(0));
 }
 
 IOReturn AsusWMIUserClient::sGetFanCurve(OSObject *t, void *, IOExternalMethodArguments *args)

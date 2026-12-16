@@ -12,6 +12,7 @@
  *   mhelper charge <20-100>
  *   mhelper overdrive <0|1>
  *   mhelper eco <0|1>                 1 = dGPU off
+ *   mhelper optimal <0|1>             optimal display brightness off/on
  *   mhelper fnlock <0|1>
  *   mhelper bootsound <0|1>
  *   mhelper curve <cpu|gpu|mid> [silent|balanced|turbo]        show a fan curve
@@ -95,6 +96,7 @@ static int status(void)
 	if (f & kAsusFeatPanelOD) val("panel overdrive", info.panelOD, "");
 	if (f & kAsusFeatDGPU) val("dGPU disabled", info.dgpuDisabled, "");
 	if (f & kAsusFeatFnLock) val("Fn lock", info.fnLock, "");
+	if (f & kAsusFeatOptimalBrightness) val("optimal brightness", info.optimalBrightness, "");
 	if (f & kAsusFeatBootSound) val("boot sound", info.bootSound, "");
 	if (info.lastEvent != ASUS_UNKNOWN)
 		printf("  %-18s 0x%02x (%u since load)\n", "last hotkey", info.lastEvent, info.eventCount);
@@ -197,7 +199,7 @@ static int usage(void)
 	fprintf(stderr,
 	        "usage: mhelper [kbd 0-3 | color rrggbb [static|breathe|cycle|strobe] [0-2] [--save] |\n"
 	        "                lights boot awake sleep keyboard [--save] |\n"
-	        "                mode silent|balanced|turbo | charge 20-100 | overdrive 0|1 | eco 0|1 |\n"
+	        "                mode silent|balanced|turbo | charge 20-100 | overdrive 0|1 | eco 0|1 | optimal 0|1 |\n"
 	        "                fnlock 0|1 | bootsound 0|1 |\n"
 	        "                curve cpu|gpu|mid [mode] [set t:p,... | off]]\n");
 	return 2;
@@ -269,6 +271,10 @@ int main(int argc, char **argv)
 	if (!strcmp(cmd, "curve")) {
 		int r = curve_cmd(argc, argv);
 		return r < 0 ? usage() : r;
+	}
+	if (!strcmp(cmd, "optimal") && argc >= 3) {
+		in[0] = strtoul(argv[2], NULL, 0);
+		return scalar(kAsusSelSetOptimalBrightness, in, 1);
 	}
 	if (!strcmp(cmd, "eco") && argc >= 3) {
 		in[0] = strtoul(argv[2], NULL, 0);

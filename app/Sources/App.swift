@@ -39,7 +39,7 @@ struct PanelView: View {
                 if !ctl.features.intersection([.cpuFanCurve, .gpuFanCurve, .midFanCurve]).isEmpty { FanCurveSection() }
                 if ctl.hasBrightness || ctl.hasRGB { keyboardSection }
                 if ctl.features.contains(.chargeLimit) { batterySection }
-                if ctl.features.contains(.panelOD) || ctl.features.contains(.dgpu) { displaySection }
+                if ctl.features.contains(.panelOD) || ctl.features.contains(.dgpu) || ctl.features.contains(.optimalBrightness) { displaySection }
                 if ctl.features.contains(.fnLock) || ctl.features.contains(.bootSound) { systemSection }
             }
             if let err = ctl.lastError, ctl.status != nil, !(mouse.model != nil && tab == 1) {
@@ -257,6 +257,12 @@ struct PanelView: View {
     private var displaySection: some View {
         VStack(alignment: .leading, spacing: 6) {
             header("Display & GPU")
+            if ctl.features.contains(.optimalBrightness) {
+                Toggle("Optimal display brightness", isOn: Binding(
+                    get: { ctl.status?.optimalBrightness ?? ctl.optimalBrightness ?? false },
+                    set: { ctl.setOptimalBrightness($0) }))
+                    .help("ASUS changes the backlight with the picture. Off keeps it steady. MHelper re-applies your choice at launch.")
+            }
             if ctl.features.contains(.panelOD) {
                 Toggle("Panel overdrive", isOn: Binding(
                     get: { ctl.status?.panelOD ?? false },

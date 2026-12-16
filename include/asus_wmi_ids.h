@@ -80,6 +80,7 @@
 #define ASUS_WMI_DEVID_CHARGE_MODE          0x0012006C
 #define ASUS_WMI_DEVID_FNLOCK               0x00100023
 #define ASUS_WMI_DEVID_CAMERA               0x00060013
+#define ASUS_WMI_DEVID_OPTIMAL_BRIGHTNESS   0x0005002A  /* "Optimal display brightness": 0 off, 1 on */
 #define ASUS_WMI_DEVID_BOOT_SOUND           0x00130022
 #define ASUS_WMI_DEVID_MCU_POWERSAVE        0x001200E2
 #define ASUS_WMI_DEVID_APU_MEM              0x000600C1

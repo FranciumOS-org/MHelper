@@ -213,6 +213,8 @@ void AsusWMIControl::detect()
 		features |= kAsusFeatGPUMux;
 	if (present(ASUS_WMI_DEVID_BOOT_SOUND))
 		features |= kAsusFeatBootSound;
+	if (present(ASUS_WMI_DEVID_OPTIMAL_BRIGHTNESS))
+		features |= kAsusFeatOptimalBrightness;
 	/* Linux asus_wmi_has_fnlock_key: here bit 0 means the BIOS has it switched off */
 	UInt32 fn;
 	if (call(dstsId, ASUS_WMI_DEVID_FNLOCK, 0, 0, &fn) && fn != ~0U &&
@@ -567,6 +569,8 @@ void AsusWMIControl::reapply()
 		setChargeLocked(chargeLimit);
 	if (fnLock != ASUS_UNKNOWN)
 		setFnLockLocked(fnLock);
+	if (optimalBrightness != ASUS_UNKNOWN)
+		setOptimalBrightnessLocked(optimalBrightness);
 	IOLockUnlock(lock);
 	LOG("settings reapplied after wake");
 }
@@ -603,6 +607,8 @@ void AsusWMIControl::getInfo(AsusWMIInfo *info)
 	info->lastEvent = lastEvent;
 	info->eventCount = eventCount;
 	info->fnLock = fnLock;
+	info->optimalBrightness = (features & kAsusFeatOptimalBrightness) && (s = status(ASUS_WMI_DEVID_OPTIMAL_BRIGHTNESS)) >= 0
+	                          ? (UInt32)s : ASUS_UNKNOWN;
 	info->bootSound = (features & kAsusFeatBootSound) && (s = status(ASUS_WMI_DEVID_BOOT_SOUND)) >= 0
 	                  ? (UInt32)s : ASUS_UNKNOWN;
 	info->midFanRPM = (features & kAsusFeatMidFan) ? fanRPM(ASUS_WMI_DEVID_MID_FAN_CTRL) : ASUS_UNKNOWN;
@@ -787,6 +793,33 @@ IOReturn AsusWMIControl::setFnLock(UInt32 on)
 	if (rc == kIOReturnSuccess)
 		fnLock = on;
 	IOLockUnlock(lock);
+	return rc;
+}
+
+/*
+ * Optimal display brightness: the firmware changes the backlight by the picture
+ * (ASUS's "Optimal" mode). Off is 0; G-Helper's "auto" (2, depends on power) is
+ * left out for now: the app sets 0 or 1.
+ */
+IOReturn AsusWMIControl::setOptimalBrightnessLocked(UInt32 on)
+{
+	UInt32 ret;
+	bool ok = call(ASUS_WMI_METHODID_DEVS, ASUS_WMI_DEVID_OPTIMAL_BRIGHTNESS, on, 0, &ret);
+	return ok ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+IOReturn AsusWMIControl::setOptimalBrightness(UInt32 on)
+{
+	if (!(features & kAsusFeatOptimalBrightness))
+		return kIOReturnUnsupported;
+	if (on > 1)
+		return kIOReturnBadArgument;
+	IOLockLock(lock);
+	IOReturn rc = setOptimalBrightnessLocked(on);
+	if (rc == kIOReturnSuccess)
+		optimalBrightness = on;
+	IOLockUnlock(lock);
+	LOG("optimal display brightness %s", on ? "on" : "off");
 	return rc;
 }
 

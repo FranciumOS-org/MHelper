@@ -24,6 +24,7 @@ enum {
 	kAsusSelSetFanCurve,        /* in: struct AsusFanCurve */
 	kAsusSelSetFnLock,          /* in: 0/1 */
 	kAsusSelSetBootSound,       /* in: 0/1 */
+	kAsusSelSetOptimalBrightness, /* in: 0/1 */
 	kAsusSelCount
 };
 
@@ -46,6 +47,7 @@ enum {
 	kAsusFeatBootSound    = 1u << 14,
 	kAsusFeatMidFan       = 1u << 15,
 	kAsusFeatMidFanCurve  = 1u << 16,
+	kAsusFeatOptimalBrightness = 1u << 17,
 };
 
 enum { kAsusFanCPU = 0, kAsusFanGPU = 1, kAsusFanMid = 2 };
@@ -75,7 +77,7 @@ enum {
 #define ASUS_UNKNOWN 0xFFFFFFFFu   /* value not readable / not set yet */
 
 struct AsusWMIInfo {
-	uint32_t version;           /* 2; version 1 kexts have zeros from fnLock on */
+	uint32_t version;           /* 2 */
 	uint32_t features;
 	uint32_t kbdLevel;          /* 0-3, or ASUS_UNKNOWN */
 	uint32_t thermalPolicy;     /* last set by us, or ASUS_UNKNOWN */
@@ -93,7 +95,8 @@ struct AsusWMIInfo {
 	uint32_t bootSound;         /* 0/1/ASUS_UNKNOWN */
 	uint32_t midFanRPM;
 	uint32_t kbdLevelSet;       /* last set by us or the Fn keys, or ASUS_UNKNOWN */
-	uint32_t reserved[2];
+	uint32_t optimalBrightness; /* 0/1/ASUS_UNKNOWN, last set by us or read back */
+	uint32_t reserved[1];
 };
 
 #endif /* ASUS_WMI_UC_H */

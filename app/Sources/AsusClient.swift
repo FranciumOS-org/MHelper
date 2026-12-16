@@ -39,6 +39,7 @@ struct Features: OptionSet {
     static let gpuFanCurve  = Features(rawValue: UInt32(kAsusFeatGPUFanCurve))
     static let fnLock       = Features(rawValue: UInt32(kAsusFeatFnLock))
     static let bootSound    = Features(rawValue: UInt32(kAsusFeatBootSound))
+    static let optimalBrightness = Features(rawValue: UInt32(kAsusFeatOptimalBrightness))
     static let midFan       = Features(rawValue: UInt32(kAsusFeatMidFan))
     static let midFanCurve  = Features(rawValue: UInt32(kAsusFeatMidFanCurve))
 }
@@ -60,6 +61,7 @@ struct AsusStatus {
     var rgbMode: UInt32?
     var fnLock: Bool?
     var bootSound: Bool?
+    var optimalBrightness: Bool?
     /// Last level set through the kext, Fn keys included. kbdLevel is what the firmware reads back.
     var kbdLevelSet: UInt32?
 
@@ -79,6 +81,7 @@ struct AsusStatus {
             midFanRPM = known(i.midFanRPM)
             fnLock = known(i.fnLock).map { $0 != 0 }
             bootSound = known(i.bootSound).map { $0 != 0 }
+            optimalBrightness = known(i.optimalBrightness).map { $0 != 0 }
             kbdLevelSet = known(i.kbdLevelSet)
         }
     }
@@ -179,6 +182,7 @@ final class AsusClient {
     func setPanelOD(_ on: Bool) throws { try scalar(Int32(kAsusSelSetPanelOD), [on ? 1 : 0]) }
     func setDGPUDisabled(_ off: Bool) throws { try scalar(Int32(kAsusSelSetDGPUDisabled), [off ? 1 : 0]) }
     func setFnLock(_ on: Bool) throws { try scalar(Int32(kAsusSelSetFnLock), [on ? 1 : 0]) }
+    func setOptimalBrightness(_ on: Bool) throws { try scalar(Int32(kAsusSelSetOptimalBrightness), [on ? 1 : 0]) }
     func setBootSound(_ on: Bool) throws { try scalar(Int32(kAsusSelSetBootSound), [on ? 1 : 0]) }
 
     func fanCurve(fan: Int, policy: Int) throws -> FanCurve {
