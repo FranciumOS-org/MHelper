@@ -19,6 +19,7 @@ final class StatusPanelController: NSObject, NSApplicationDelegate {
     private var panel: MenuPanel!
     private var outsideClicks: Any?
     private var policySink: AnyCancellable?
+    private var solidSink: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ctl = Controller()
@@ -42,15 +43,24 @@ final class StatusPanelController: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.onCancel = { [weak self] in self?.hide() }
-        panel.contentViewController = NSHostingController(rootView: PanelView()
-            .environmentObject(ctl)
-            .environmentObject(mouse)
-            .glassWindow())
+        panel.contentViewController = makeRoot()
+        // The window's background is built once: rebuild it when the look changes.
+        solidSink = ctl.$solidPanels.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            self.panel.contentViewController = self.makeRoot()
+        }
         // The panel grows with its content (tabs, fan curves): keep it under the icon.
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: panel,
                                                queue: .main) { [weak self] _ in
             Task { @MainActor in self?.place() }
         }
+    }
+
+    private func makeRoot() -> NSViewController {
+        NSHostingController(rootView: PanelView()
+            .environmentObject(ctl)
+            .environmentObject(mouse)
+            .glassWindow())
     }
 
     @objc func toggle() {

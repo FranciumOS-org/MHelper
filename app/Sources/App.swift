@@ -48,13 +48,18 @@ struct PanelView: View {
                     .foregroundStyle(.red)
             }
             Divider()
-            HStack {
+            VStack(alignment: .leading, spacing: 6) {
                 Toggle("Open at login", isOn: $ctl.launchAtLogin)
                     .toggleStyle(.checkbox)
                     .font(.caption)
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-                    .controlSize(.small)
+                Toggle("Solid panels (no Liquid Glass)", isOn: $ctl.solidPanels)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                HStack {
+                    Spacer()
+                    Button("Quit") { NSApp.terminate(nil) }
+                        .controlSize(.small)
+                }
             }
         }
         .padding(14)
@@ -272,7 +277,7 @@ struct PanelView: View {
                 Toggle("Eco mode (NVIDIA GPU off)", isOn: Binding(
                     get: { ctl.status?.dgpuDisabled ?? false },
                     set: { on in if on { confirmEco() } else { ctl.setEco(false) } }))
-                    .disabled(ctl.status?.gpuMuxHybrid == false)
+                    .disabled(ctl.status?.gpuMuxHybrid == false || ctl.ecoBusy)
                 if ctl.status?.gpuMuxHybrid == false {
                     Text("The GPU MUX is in dGPU-only mode; switch it back in Windows first.")
                         .font(.caption)

@@ -4,9 +4,18 @@
 // check keeps this building on toolchains older than that SDK (Swift 6.2).
 import SwiftUI
 
+/// "Solid panels" in the app: plain backgrounds and buttons, no Liquid Glass.
+/// Set from Controller.solidPanels before any panel is built.
+enum GlassSetting {
+    static var solid = false
+}
+
 extension View {
     /// The menu-bar panel's background, with the controls on top.
     @ViewBuilder func glassWindow() -> some View {
+        if GlassSetting.solid {
+            self.background(Color(nsColor: .windowBackgroundColor))
+        } else {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             // The glass is so thin that text needs help over bright things behind it.
@@ -18,10 +27,14 @@ extension View {
         #else
         self.background(PanelMaterial())
         #endif
+        }
     }
 
     /// Every button inside this view, unless it sets a style of its own.
     @ViewBuilder func glassButtons() -> some View {
+        if GlassSetting.solid {
+            self.buttonStyle(.bordered)
+        } else {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(PressGlassStyle())
@@ -31,10 +44,14 @@ extension View {
         #else
         self
         #endif
+        }
     }
 
     /// The button that matters most in its group.
     @ViewBuilder func glassProminentButton() -> some View {
+        if GlassSetting.solid {
+            self.buttonStyle(.borderedProminent)
+        } else {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(PressGlassStyle(prominent: true))
@@ -44,10 +61,14 @@ extension View {
         #else
         self
         #endif
+        }
     }
 
     /// A button in a row where one is chosen (performance mode, DPI slot).
     @ViewBuilder func glassChoiceButton(selected: Bool) -> some View {
+        if GlassSetting.solid {
+            plainChoiceButton(selected: selected)
+        } else {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(PressGlassStyle(prominent: selected))
@@ -57,6 +78,7 @@ extension View {
         #else
         plainChoiceButton(selected: selected)
         #endif
+        }
     }
 
     private func plainChoiceButton(selected: Bool) -> some View {
@@ -67,6 +89,9 @@ extension View {
 
     /// A small round button with only an icon.
     @ViewBuilder func glassIconButton() -> some View {
+        if GlassSetting.solid {
+            self.buttonStyle(.borderless)
+        } else {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(PressGlassStyle(shape: AnyShape(.circle)))
@@ -76,6 +101,7 @@ extension View {
         #else
         self.buttonStyle(.borderless)
         #endif
+        }
     }
 }
 

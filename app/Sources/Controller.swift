@@ -66,6 +66,16 @@ final class Controller: ObservableObject {
     @Published var fnLock: Bool? { didSet { save("fnLock", fnLock.map { $0 ? 1 : 0 }) } }
     @Published var optimalBrightness: Bool? { didSet { save("optimalBrightness", optimalBrightness.map { $0 ? 1 : 0 }) } }
 
+    /// Plain panels and buttons instead of Liquid Glass (saved; StatusPanel rebuilds the panel).
+    @Published var solidPanels: Bool = UserDefaults.standard.bool(forKey: "solidPanels") {
+        didSet {
+            defaults.set(solidPanels, forKey: "solidPanels")
+            GlassSetting.solid = solidPanels
+        }
+    }
+    /// The Eco switch is waiting for the firmware (the call can take seconds).
+    @Published private(set) var ecoBusy = false
+
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
         didSet {
             do {
@@ -84,6 +94,7 @@ final class Controller: ObservableObject {
         speed = (defaults.object(forKey: "speed") as? Int) ?? 1
         chargeLimit = defaults.object(forKey: "chargeLimit") as? Int
         colorChosen = defaults.bool(forKey: "colorChosen")
+        GlassSetting.solid = solidPanels
         lightsWhenAsleep = (defaults.object(forKey: "lightsWhenAsleep") as? Bool) ?? true
         if let hex = defaults.string(forKey: "color"), let c = Color(hex: hex) { color = c }
         fnLock = (defaults.object(forKey: "fnLock") as? Int).map { $0 != 0 }
@@ -226,9 +237,20 @@ final class Controller: ObservableObject {
         refresh()
     }
 
+    /// The firmware takes seconds to power the dGPU down or up: keep it off the main
+    /// thread so the confirmation closes at once and the panel stays usable.
     func setEco(_ on: Bool) {
-        attempt { try client.setDGPUDisabled(on) }
-        refresh()
+        ecoBusy = true
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async {
+            var message: String?
+            do { try client.setDGPUDisabled(on) } catch { message = "\(error)" }
+            Task { @MainActor in
+                self.ecoBusy = false
+                self.lastError = message
+                self.refresh()
+            }
+        }
     }
 
     func setFnLock(_ on: Bool) {
