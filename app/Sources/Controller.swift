@@ -134,10 +134,13 @@ final class Controller: ObservableObject {
     }
 
     func refresh() {
+        let wasLoaded = status != nil
         do {
             status = try client.status()
             if lastError == AsusError.notLoaded.description { lastError = nil }
             followKext()
+            // The driver came up after the app did (loaded by hand, or after a restart): send the saved choices now.
+            if !wasLoaded { applySaved() }
         } catch {
             status = nil
             lastError = "\(error)"

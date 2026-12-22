@@ -45,8 +45,11 @@ final class StatusPanelController: NSObject, NSApplicationDelegate {
         panel.onCancel = { [weak self] in self?.hide() }
         panel.contentViewController = makeRoot()
         // The window's background is built once: rebuild it when the look changes.
-        solidSink = ctl.$solidPanels.dropFirst().sink { [weak self] _ in
+        // The value arrives before the property is stored: set the glass flag from it here,
+        // so the rebuilt panel (and every button redrawn after) uses the new look.
+        solidSink = ctl.$solidPanels.dropFirst().sink { [weak self] solid in
             guard let self else { return }
+            GlassSetting.solid = solid
             self.panel.contentViewController = self.makeRoot()
         }
         // The panel grows with its content (tabs, fan curves): keep it under the icon.
